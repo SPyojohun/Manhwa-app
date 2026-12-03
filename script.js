@@ -3,7 +3,8 @@
    - IndexedDB persistence (resists cache clearing)
    - JSON Export/Import for backup
    - PWA installable
-   - Share system (serverless: items are packed into the link)
+   - Share system (serverless: items are packed into a link, shown as a
+     QR code that expires after 1 hour)
 =========================================================== */
 
 /* -------------------- Audio (click sound) -------------------- */
@@ -709,6 +710,11 @@ $('#importFile').addEventListener('change', async e=>{
    No server: the selected items are serialised -> deflate -> base64url
    and placed in the URL hash:  https://your-app/#share=<code>
    The hash never leaves the browser, so nothing is uploaded anywhere.
+   The link is shown to the sender as a QR code (qr.js) instead of text,
+   so chat-app length limits no longer matter.
+   Expiry: the payload carries an expiry time (v2, field "x", unix seconds).
+   The sender's QR is wiped after SHARE_TTL_MS and the receiver refuses
+   (and clears) a link whose time has passed.
 =========================================================== */
 
 /* ---------- encoding helpers ---------- */
@@ -741,6 +747,7 @@ async function pipeBytes(bytes, transform, cap=Infinity){
 }
 const MAX_DECODED_BYTES = 4 * 1024 * 1024;   // zip-bomb guard
 const MAX_ITEMS = 100;
+const SHARE_TTL_MS = 60 * 60 * 1000;           // a share (link + QR) lives for 1 hour
 
 async function encodeShare(obj){
   const bytes = new TextEncoder().encode(JSON.stringify(obj));
@@ -771,8 +778,24 @@ function safeHttpUrl(u){
 }
 const normKey = u => (safeHttpUrl(u) || String(u||'').trim()).replace(/\/+$/,'').toLowerCase();
 
+/* returns the expiry time (ms). Throws 'expired' / 'legacy' / 'bad-payload'. */
+function checkShareExpiry(payload){
+  if(!payload || typeof payload !== 'object') throw new Error('bad-payload');
+  if(payload.v === 1) throw new Error('legacy');            // old links had no expiry
+  if(payload.v !== 2 || typeof payload.x !== 'number' || !isFinite(payload.x)) throw new Error('bad-payload');
+  const expiresAt = payload.x * 1000;
+  if(Date.now() >= expiresAt){
+    const e = new Error('expired'); e.expiresAt = expiresAt; throw e;
+  }
+  return expiresAt;
+}
+function fmtDateTime(ms){
+  try{ return new Date(ms).toLocaleString([], {dateStyle:'medium', timeStyle:'short'}); }
+  catch(_){ return new Date(ms).toLocaleString(); }
+}
+
 function sanitizeIncoming(payload){
-  if(!payload || payload.v !== 1 || !Array.isArray(payload.items)) throw new Error('bad-payload');
+  if(!payload || !Array.isArray(payload.items)) throw new Error('bad-payload');
   return payload.items.slice(0, MAX_ITEMS).map(x=>{
     if(!x || typeof x !== 'object') return null;
     const url = safeHttpUrl(x.u);                       // only http(s) links
@@ -876,8 +899,8 @@ function makeThumb(dataURL, maxW=90, quality=0.5){
   });
 }
 
-async function buildShareURL(items, withImg){
-  const payload = {v:1, items:[]};
+async function buildShareURL(items, withImg, expiresAt){
+  const payload = {v:2, x:Math.floor(expiresAt/1000), items:[]};
   for(const m of items){
     const o = {t:m.title, u:m.url};
     if(m.desc) o.d = m.desc;
@@ -888,19 +911,51 @@ async function buildShareURL(items, withImg){
   return base + '#share=' + await encodeShare(payload);
 }
 
-/* ---------- share modal ---------- */
-function copyText(text, inputEl){
-  if(navigator.clipboard && window.isSecureContext){
-    return navigator.clipboard.writeText(text);
+/* ---------- QR rendering ---------- */
+/* Draws the QR (with a 4-module quiet zone) at >=1000px so a saved/sent
+   image stays scannable even after a chat app recompresses it.
+   `caption` (optional) = [line1, line2] drawn under the code (download only). */
+function renderQRCanvas(qr, caption){
+  const quiet = 4;
+  const scale = Math.max(4, Math.ceil(1000 / (qr.size + quiet*2)));
+  const side = (qr.size + quiet*2) * scale;
+  const capH = caption ? Math.round(side * 0.14) : 0;
+  const c = document.createElement('canvas');
+  c.width = side; c.height = side + capH;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = '#000';
+  for(let y=0; y<qr.size; y++){
+    for(let x=0; x<qr.size; x++){
+      if(qr.modules[y][x]) g.fillRect((x+quiet)*scale, (y+quiet)*scale, scale, scale);
+    }
   }
-  return new Promise((res, rej)=>{
-    try{
-      inputEl.focus(); inputEl.select();
-      document.execCommand('copy') ? res() : rej();
-    }catch(e){ rej(e); }
-  });
+  if(caption){
+    const fs = Math.round(side / 26);
+    const fam = 'system-ui, -apple-system, "Noto Sans Thai", "Segoe UI", sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = '#3d2230'; g.font = `600 ${fs}px ${fam}`;
+    g.fillText(caption[0], side/2, side + capH*0.32, side*0.94);
+    g.fillStyle = '#7a5868'; g.font = `${Math.round(fs*0.85)}px ${fam}`;
+    g.fillText(caption[1], side/2, side + capH*0.70, side*0.94);
+  }
+  return c;
+}
+const fmtCountdown = ms => {
+  const s = Math.max(0, Math.ceil(ms/1000));
+  return String(Math.floor(s/60)).padStart(2,'0') + ':' + String(s%60).padStart(2,'0');
+};
+function canvasToBlob(canvas){
+  return new Promise(res => canvas.toBlob(res, 'image/png'));
+}
+function canShareFiles(){
+  try{
+    return typeof navigator.share === 'function' && typeof navigator.canShare === 'function'
+      && navigator.canShare({files:[new File([''], 'x.png', {type:'image/png'})]});
+  }catch(_){ return false; }
 }
 
+/* ---------- share modal (QR code) ---------- */
 async function openShareModal(){
   const items = state.manhwa
     .filter(m => selectedIds.has(m.id))
@@ -908,77 +963,174 @@ async function openShareModal(){
   if(!items.length) return;
   const hasAnyImg = items.some(m=> m.img);
   const isLocal = location.protocol==='file:' || /^(localhost|127\.|192\.168\.|10\.|\[?::1)/.test(location.hostname);
-  const canNativeShare = typeof navigator.share === 'function';
+  const canShareImg = canShareFiles();
+
+  // The 1-hour clock starts when the QR is created and is NOT reset by
+  // re-building (e.g. toggling covers), so it can't be stretched.
+  const expiresAt = Date.now() + SHARE_TTL_MS;
 
   openModal('แชร์มังฮวา', `
-    <div class="share-sum">กำลังแชร์ <b>${items.length}</b> เรื่อง — คนที่เปิดลิงก์จะเห็นตัวอย่างก่อน แล้วเลือกรับหรือปฏิเสธได้</div>
+    <div class="share-sum">กำลังแชร์ <b>${items.length}</b> เรื่อง — ให้อีกฝ่ายสแกน QR นี้ จะเห็นตัวอย่างก่อน แล้วเลือกรับหรือปฏิเสธได้</div>
     ${hasAnyImg ? `
     <label class="toggle-row">
-      <input type="checkbox" id="s_img" checked>
-      <span>แนบรูปปก (ย่อขนาด)<small>ลิงก์จะยาวขึ้น ถ้าส่งผ่านแชตแล้วลิงก์ขาด ให้ปิดตัวเลือกนี้</small></span>
+      <input type="checkbox" id="s_img">
+      <span>แนบรูปปก (ย่อขนาด)<small>รูปทำให้ QR หนาแน่นและมักใหญ่เกินกว่าจะใส่ใน QR ได้ แนะนำให้ปิดไว้</small></span>
     </label>` : ''}
-    <div class="field">
-      <label>ลิงก์แชร์</label>
-      <input type="text" class="share-url" id="s_url" readonly value="กำลังสร้างลิงก์...">
-      <div class="share-meta" id="s_meta"></div>
+    <div class="qr-box" id="s_box">
+      <canvas id="s_qr" class="qr-canvas" aria-label="QR code"></canvas>
+      <div class="qr-overlay" id="s_ovl">กำลังสร้าง QR...</div>
     </div>
-    ${isLocal ? `<div class="share-note">ตอนนี้เปิดแอปจากที่อยู่ในเครื่อง (${escapeHTML(location.hostname||'file')}) — คนอื่นจะเปิดลิงก์นี้ไม่ได้จนกว่าจะ deploy แอปขึ้นเว็บ (Netlify / GitHub Pages ฯลฯ)</div>` : ''}
+    <div class="qr-timer" id="s_timer"></div>
+    <div class="share-meta" id="s_meta"></div>
+    ${isLocal ? `<div class="share-note">ตอนนี้เปิดแอปจากที่อยู่ในเครื่อง (${escapeHTML(location.hostname||'file')}) — QR นี้จะใช้ไม่ได้บนเครื่องคนอื่นจนกว่าจะ deploy แอปขึ้นเว็บ (Netlify / GitHub Pages ฯลฯ)</div>` : ''}
     <div class="modal-actions">
-      ${canNativeShare ? '<button class="btn-ghost" id="s_native" disabled>แชร์ผ่านแอป</button>' : ''}
-      <button class="btn-primary" id="s_copy" disabled>คัดลอกลิงก์</button>
+      ${canShareImg ? '<button class="btn-ghost" id="s_native" disabled>ส่งรูป QR</button>' : ''}
+      <button class="btn-primary" id="s_dl" disabled>บันทึกรูป QR</button>
     </div>
   `);
 
-  let token = 0, currentURL = '';
-  const urlInput = $('#s_url'), meta = $('#s_meta');
-  const copyBtn = $('#s_copy'), nativeBtn = $('#s_native');
+  const box = $('#s_box'), canvas = $('#s_qr'), ovl = $('#s_ovl');
+  const timerEl = $('#s_timer'), meta = $('#s_meta');
+  const dlBtn = $('#s_dl'), nativeBtn = $('#s_native'), imgToggle = $('#s_img');
+  let token = 0, expired = false, currentQR = null, tick = null;
+
+  const setButtons = on => { dlBtn.disabled = !on; if(nativeBtn) nativeBtn.disabled = !on; };
+  const showOverlay = (text, cls) => {
+    canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+    box.className = 'qr-box ' + (cls || '');
+    ovl.textContent = text;
+  };
+  const captionFor = () => [
+    `Manhwa Library · ${items.length} เรื่อง`,
+    `ใช้ได้ถึง ${fmtDateTime(expiresAt)} (1 ชั่วโมง)`
+  ];
+
+  function cleanup(){
+    clearInterval(tick);
+    document.removeEventListener('visibilitychange', update);
+  }
+  /* wipe everything that could still hold the link */
+  function expireNow(){
+    if(expired) return;
+    expired = true; token++;                 // also cancels any in-flight build
+    cleanup();
+    currentQR = null;
+    showOverlay('QR นี้หมดอายุแล้ว — ลบแล้ว\nปิดหน้าต่างนี้แล้วกดแชร์ใหม่เพื่อสร้าง QR ใหม่', 'expired');
+    timerEl.textContent = 'หมดอายุแล้ว'; timerEl.className = 'qr-timer expired';
+    meta.textContent = ''; meta.className = 'share-meta';
+    setButtons(false);
+    if(imgToggle) imgToggle.disabled = true;
+  }
+  function update(){
+    if(!box.isConnected){ cleanup(); return; }   // modal was replaced by another one
+    const left = expiresAt - Date.now();
+    if(left <= 0){ expireNow(); return; }
+    timerEl.textContent = `หมดอายุใน ${fmtCountdown(left)} นาที (${fmtDateTime(expiresAt)})`;
+    timerEl.className = 'qr-timer' + (left < 5*60*1000 ? ' soon' : '');
+  }
 
   async function build(){
+    if(expired) return;
     const my = ++token;
-    copyBtn.disabled = true; if(nativeBtn) nativeBtn.disabled = true;
-    urlInput.value = 'กำลังสร้างลิงก์...';
-    const withImg = hasAnyImg ? $('#s_img').checked : false;
+    currentQR = null; setButtons(false);
+    showOverlay('กำลังสร้าง QR...', '');
+    meta.textContent = ''; meta.className = 'share-meta';
+    const withImg = (hasAnyImg && imgToggle) ? imgToggle.checked : false;
     let url;
-    try{ url = await buildShareURL(items, withImg); }
-    catch(_){ if(my===token){ urlInput.value=''; meta.textContent='สร้างลิงก์ไม่สำเร็จ'; meta.className='share-meta warn'; } return; }
-    if(my !== token) return;              // a newer build superseded this one
-    currentURL = url;
-    urlInput.value = url;
-    const len = url.length;
-    meta.textContent = `ความยาวลิงก์ ${len.toLocaleString()} ตัวอักษร`;
+    try{ url = await buildShareURL(items, withImg, expiresAt); }
+    catch(_){
+      if(my !== token) return;
+      showOverlay('สร้าง QR ไม่สำเร็จ', 'error');
+      return;
+    }
+    if(my !== token || expired) return;      // superseded or expired meanwhile
+    let qr;
+    try{ qr = QR.encode(url, ['M','L']); }
+    catch(_){
+      showOverlay('ข้อมูลมากเกินกว่าจะใส่ใน QR ได้', 'error');
+      meta.textContent = `ลิงก์ยาว ${url.length.toLocaleString()} ตัวอักษร (QR รับได้ไม่เกิน ~${QR.maxBytes(40,'L').toLocaleString()}) — ลองเลือกให้น้อยลง` + (withImg ? ' หรือปิดรูปปก' : '');
+      meta.className = 'share-meta warn';
+      return;
+    }
+    currentQR = qr;
+    const img = renderQRCanvas(qr);
+    canvas.width = img.width; canvas.height = img.height;
+    canvas.getContext('2d').drawImage(img, 0, 0);
+    box.className = 'qr-box ready';
+    meta.textContent = `ข้อมูล ${url.length.toLocaleString()} ตัวอักษร · QR เวอร์ชัน ${qr.version}`;
     meta.className = 'share-meta';
-    if(len > 8000){
-      meta.textContent += ' — ยาวมาก บางแอปแชทอาจตัดลิงก์ ลองปิดรูปปกหรือแชร์ทีละน้อยลง';
+    if(qr.version >= 25){
+      meta.textContent += ' — หนาแน่นมาก สแกนจากหน้าจออาจยาก ให้บันทึก/ส่งเป็นรูปแทน หรือเลือกให้น้อยลง';
       meta.className = 'share-meta warn';
     }
-    copyBtn.disabled = false; if(nativeBtn) nativeBtn.disabled = false;
+    setButtons(true);
   }
-  if(hasAnyImg) $('#s_img').addEventListener('change', build);
-  urlInput.addEventListener('focus', ()=> urlInput.select());
 
-  copyBtn.addEventListener('click', async ()=>{
-    try{ await copyText(currentURL, urlInput); toast('คัดลอกลิงก์แล้ว'); Sound.pop(); }
-    catch(_){ urlInput.select(); toast('กดค้างที่ช่องลิงก์เพื่อคัดลอก'); }
+  async function makeFile(){
+    if(expired || !currentQR) return null;
+    const blob = await canvasToBlob(renderQRCanvas(currentQR, captionFor()));
+    if(!blob) return null;
+    const d = new Date(), p = n => String(n).padStart(2,'0');
+    const name = `manhwa-share-qr-${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.png`;
+    return {blob, name};
+  }
+
+  dlBtn.addEventListener('click', async ()=>{
+    const f = await makeFile();
+    if(!f){ toast(expired ? 'QR หมดอายุแล้ว' : 'บันทึกรูปไม่สำเร็จ'); return; }
+    const href = URL.createObjectURL(f.blob);
+    const a = document.createElement('a');
+    a.href = href; a.download = f.name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=> URL.revokeObjectURL(href), 2000);
+    toast('บันทึกรูป QR แล้ว'); Sound.pop();
   });
   if(nativeBtn) nativeBtn.addEventListener('click', async ()=>{
-    try{ await navigator.share({title:'만화 — Manhwa Library', text:`แชร์มังฮวา ${items.length} เรื่อง`, url: currentURL}); }
+    const f = await makeFile();
+    if(!f){ toast(expired ? 'QR หมดอายุแล้ว' : 'สร้างรูปไม่สำเร็จ'); return; }
+    try{ await navigator.share({files:[new File([f.blob], f.name, {type:'image/png'})], title:'만화 — Manhwa Library'}); }
     catch(_){ /* user cancelled */ }
   });
+  if(imgToggle) imgToggle.addEventListener('change', build);
+
+  onModalClose = ()=>{ cleanup(); currentQR = null; token++; };   // drop the link when the dialog closes
+  update();
+  tick = setInterval(update, 1000);
+  document.addEventListener('visibilitychange', update);          // timers are throttled in background tabs
   build();
 }
 
 /* ---------- receive: preview + accept / deny ---------- */
 function hostOf(u){ try{ return new URL(u).hostname.replace(/^www\./,''); }catch(_){ return u; } }
 
+/* dead-end dialog for a QR/link that can't be used any more */
+function showShareEnded(kind, expiresAt){
+  const title = kind === 'expired' ? 'QR / ลิงก์นี้หมดอายุแล้ว' : 'ลิงก์รูปแบบเก่า';
+  const text = kind === 'expired'
+    ? `ลิงก์แชร์ใช้ได้ <b>1 ชั่วโมง</b> หลังสร้าง และหมดอายุเมื่อ <b>${escapeHTML(fmtDateTime(expiresAt))}</b><br>แอปจะไม่รับข้อมูลจากลิงก์นี้อีก และลบลิงก์ออกจากแถบที่อยู่แล้ว — ขอให้ผู้แชร์สร้าง QR ใหม่`
+    : 'ลิงก์นี้สร้างจากแอปเวอร์ชันเก่าที่ไม่มีวันหมดอายุ จึงไม่รองรับอีกต่อไป<br>ขอให้ผู้แชร์สร้าง QR ใหม่';
+  openModal(title, `
+    <div class="confirm-text">${text}</div>
+    <div class="modal-actions"><button class="btn-primary" data-close>เข้าใจแล้ว</button></div>
+  `);
+  Sound.warn();
+}
+
 async function showReceive(code, fromHash){
-  let items;
+  let items, expiresAt;
   try{
-    items = sanitizeIncoming(await decodeShare(code));
+    const payload = await decodeShare(code);
+    expiresAt = checkShareExpiry(payload);
+    items = sanitizeIncoming(payload);
   }catch(err){
-    const old = err && err.message === 'no-decompress';
-    toast(old ? 'เบราว์เซอร์นี้เก่าเกินไปสำหรับลิงก์นี้' : 'ลิงก์แชร์ไม่ถูกต้องหรือไม่สมบูรณ์');
+    const msg = err && err.message;
+    if(fromHash) clearShareHash();           // an expired/invalid link is removed from the address bar
+    if(msg === 'expired' || msg === 'legacy'){
+      showShareEnded(msg, err.expiresAt);
+      return false;
+    }
+    toast(msg === 'no-decompress' ? 'เบราว์เซอร์นี้เก่าเกินไปสำหรับลิงก์นี้' : 'ลิงก์แชร์ไม่ถูกต้องหรือไม่สมบูรณ์');
     Sound.warn();
-    if(fromHash) clearShareHash();
     return false;
   }
   if(!items.length){
@@ -1008,7 +1160,7 @@ async function showReceive(code, fromHash){
     </label>`).join('');
 
   openModal('มีคนแชร์มังฮวามาให้คุณ', `
-    <div class="recv-intro">ได้รับ <b>${items.length}</b> เรื่อง — ติ๊กเลือกเรื่องที่ต้องการเก็บ แล้วกด <b>ยอมรับ</b></div>
+    <div class="recv-intro">ได้รับ <b>${items.length}</b> เรื่อง — ติ๊กเลือกเรื่องที่ต้องการเก็บ แล้วกด <b>ยอมรับ</b><br><small>ลิงก์นี้ใช้ได้ถึง ${escapeHTML(fmtDateTime(expiresAt))}</small></div>
     <div class="recv-bar"><span id="rv_count"></span><button id="rv_all"></button></div>
     <div class="recv-list">${rows}</div>
     <div class="recv-hint">ตัวอย่างนี้ยังไม่ถูกบันทึก — จะเพิ่มเข้าคลังเมื่อกด “ยอมรับ” เท่านั้น ตรวจสอบโดเมนของลิงก์ก่อนเปิดเสมอ</div>
@@ -1041,6 +1193,11 @@ async function showReceive(code, fromHash){
     toast('ปฏิเสธแล้ว'); Sound.soft();
   });
   $('#rv_accept').addEventListener('click', ()=>{
+    if(Date.now() >= expiresAt){            // preview was left open past the deadline
+      closeModal();
+      showShareEnded('expired', expiresAt);
+      return;
+    }
     const picked = boxes.filter(b=>b.checked).map(b=> items[+b.dataset.i]);
     if(!picked.length) return;
     const now = Date.now();

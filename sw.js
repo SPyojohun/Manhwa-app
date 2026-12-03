@@ -1,10 +1,11 @@
 /* Manhwa Library — Service Worker (offline shell) */
-const CACHE = 'manhwa-v2';  // bumped: ships the share system
+const CACHE = 'manhwa-v3';  // bumped: QR share system (adds qr.js)
 const ASSETS = [
   './',
   './index.html',
   './style.css',
   './script.js',
+  './qr.js',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
