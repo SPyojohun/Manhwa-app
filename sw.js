@@ -1,12 +1,13 @@
 /* Manhwa Library — Service Worker (offline shell)
    Strategy: NETWORK-FIRST for the app's own files (so a new deploy shows up right away),
    falling back to the cache only when offline. Bump CACHE when you want old caches purged. */
-const CACHE = 'manhwa-v3';
+const CACHE = 'manhwa-v4';  // v4: pinning + episodes + QR share (adds qr.js)
 const ASSETS = [
   './',
   './index.html',
   './style.css',
   './script.js',
+  './qr.js',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
