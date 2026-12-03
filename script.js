@@ -64,7 +64,7 @@ async function dbSet(key, val){
 
 /* -------------------- App State (JSON shape) -------------------- */
 let state = {
-  manhwa: [],      // {id,title,desc,url,img,createdAt}
+  manhwa: [],      // {id,title,desc,url,img,createdAt,ep?}  ep = episode number (int, optional)
   collections: [], // {id,name,desc,img,items:[manhwaId]}
   heroines: [],    // {id,name,desc,img}
   history: [],     // {id, manhwaId, title, openedAt}
@@ -149,12 +149,14 @@ function manhwaCard(m){
       <div class="card-img">${img}</div>
       <div class="card-body">
         <div class="card-title">${escapeHTML(m.title)}</div>
+        ${Number.isInteger(m.ep) ? `<div class="card-ep">ตอนที่ ${m.ep}</div>` : ''}
         ${m.desc ? `<div class="card-desc">${escapeHTML(m.desc)}</div>` : ''}
         <div class="card-actions">
           <button class="btn-open" data-action="open" data-id="${m.id}">
             <svg viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M14 5h5v5M19 5L10 14M5 19h7" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
             เปิด
           </button>
+          <button class="btn-mini btn-ep" data-action="ep" data-id="${m.id}" aria-label="ตั้งค่าตอนที่">123</button>
           <button class="btn-mini" data-action="edit" data-id="${m.id}" aria-label="แก้ไข">
             <svg viewBox="0 0 24 24"><path d="M4 20h4l10-10-4-4L4 16v4z M14 6l4 4" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/></svg>
           </button>
@@ -230,9 +232,10 @@ function renderManhwa(){
   const grid = $('#manhwaGrid');
   $('#manhwaCount').textContent = state.manhwa.length + ' เรื่อง';
   $('#btnSelectMode').hidden = state.manhwa.length===0 || selectMode;
+  $('#btnQuickAdd').hidden = selectMode;
   renderToday();
   if(state.manhwa.length===0){
-    if(selectMode){ selectMode=false; selectedIds.clear(); document.body.classList.remove('selecting'); $('#selectBar').hidden=true; }
+    if(selectMode){ selectMode=false; selectedIds.clear(); document.body.classList.remove('selecting'); $('#selectBar').hidden=true; $('#btnQuickAdd').hidden=false; }
     grid.classList.remove('selecting');
     grid.innerHTML = '';
     $('#manhwaEmpty').classList.add('show');
@@ -248,6 +251,9 @@ function renderManhwa(){
   });
   grid.querySelectorAll('[data-action="edit"]').forEach(b=>{
     b.addEventListener('click', e=>{ openManhwaForm(b.dataset.id); });
+  });
+  grid.querySelectorAll('[data-action="ep"]').forEach(b=>{
+    b.addEventListener('click', e=>{ openEpisodeModal(b.dataset.id); });
   });
 
   // selection mode decorations
@@ -274,6 +280,56 @@ function openManhwa(id){
   // open in default browser (new tab => system handles it)
   window.open(m.url, '_blank', 'noopener,noreferrer');
 }
+
+/* -------------------- Episode counter -------------------- */
+const EP_MAX = 9999;
+function openEpisodeModal(id){
+  const m = state.manhwa.find(x=>x.id===id);
+  if(!m) return;
+  openModal('ตอนที่อ่านล่าสุด', `
+    <div class="ep-name">${escapeHTML(m.title)}</div>
+    <div class="ep-stepper">
+      <button type="button" id="ep_minus" aria-label="ลดหนึ่งตอน">−</button>
+      <input type="text" id="ep_in" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off"
+             value="${Number.isInteger(m.ep) ? m.ep : ''}" placeholder="—" aria-label="หมายเลขตอน">
+      <button type="button" id="ep_plus" aria-label="เพิ่มหนึ่งตอน">+</button>
+    </div>
+    <div class="ep-hint">ใส่เลขตอนเป็นจำนวนเต็ม 0–${EP_MAX} · เว้นว่างแล้วกดบันทึก = ลบป้ายตอนที่</div>
+    <div class="modal-actions">
+      <button class="btn-ghost" data-close>ยกเลิก</button>
+      <button class="btn-primary" id="ep_save">บันทึก</button>
+    </div>
+  `);
+  const input = $('#ep_in');
+  input.addEventListener('input', ()=>{ input.value = input.value.replace(/\D/g,'').slice(0,4); });
+  const cur = ()=> input.value === '' ? null : parseInt(input.value, 10);
+  $('#ep_minus').addEventListener('click', ()=>{
+    Sound.click();
+    const v = cur(); if(v === null) return;
+    input.value = String(Math.max(0, v - 1));
+  });
+  $('#ep_plus').addEventListener('click', ()=>{
+    Sound.click();
+    const v = cur();
+    input.value = String(Math.min(EP_MAX, (v === null ? 0 : v) + 1));
+  });
+  const save = ()=>{
+    const v = cur();
+    if(v !== null && !(Number.isInteger(v) && v >= 0 && v <= EP_MAX)){ toast('กรุณาใส่เลข 0–' + EP_MAX); return; }
+    if(v === null) delete m.ep; else m.ep = v;
+    saveState();
+    closeModal();
+    renderManhwa();
+    toast(v === null ? 'ลบป้ายตอนที่แล้ว' : 'บันทึกตอนที่ ' + v);
+    Sound.pop();
+  };
+  $('#ep_save').addEventListener('click', save);
+  input.addEventListener('keydown', e=>{ if(e.key === 'Enter'){ e.preventDefault(); save(); } });
+  setTimeout(()=>{ input.focus(); input.select(); }, 50);
+}
+
+/* quick-add (+) next to "เลือก" */
+$('#btnQuickAdd').addEventListener('click', ()=>{ Sound.click(); openManhwaForm(); });
 
 /* -------------------- Add/Edit Manhwa form -------------------- */
 function openManhwaForm(id){
@@ -604,30 +660,92 @@ function openManageModal(){
   });
 }
 
-/* history */
+/* history (with multi-select delete) */
 function openHistoryModal(){
   if(state.history.length===0){
     openModal('ประวัติการดู','<p style="text-align:center;color:var(--ink-soft);padding:20px;">ยังไม่มีประวัติ</p>');
     return;
   }
-  const html = `
-    <div class="history-list">${state.history.map(h=>{
+  let selecting = false;
+  const picked = new Set();
+  openModal('ประวัติการดู', '');
+  const body = $('#modalBody');
+
+  const scroller = $('#modal .modal');
+  function draw(){
+    const keepScroll = scroller ? scroller.scrollTop : 0;
+    // drop picks that no longer exist
+    for(const id of [...picked]) if(!state.history.some(h=>h.id===id)) picked.delete(id);
+    const rows = state.history.map(h=>{
       const d = new Date(h.openedAt);
       const time = d.toLocaleString('th-TH',{dateStyle:'medium',timeStyle:'short'});
       const m = state.manhwa.find(x=>x.id===h.manhwaId);
+      const thumb = `<div class="thumb">${m?.img?`<img src="${m.img}">`:'만'}</div>`;
+      const info = `<div class="info"><b>${escapeHTML(h.title)}</b><small>${time}</small></div>`;
+      if(selecting){
+        return `<label class="manage-row hist-row">
+          <input type="checkbox" data-hid="${h.id}" ${picked.has(h.id)?'checked':''}>
+          ${thumb}${info}
+        </label>`;
+      }
       return `<div class="manage-row">
-        <div class="thumb">${m?.img?`<img src="${m.img}">`:'만'}</div>
-        <div class="info"><b>${escapeHTML(h.title)}</b><small>${time}</small></div>
+        ${thumb}${info}
         <div class="acts">${m?`<button data-mid="${m.id}" aria-label="เปิดอีกครั้ง"><svg viewBox="0 0 24 24"><path d="M14 5h5v5M19 5L10 14M5 19h7" stroke="currentColor" stroke-width="2" fill="none"/></svg></button>`:''}</div>
       </div>`;
-    }).join('')}</div>
-    <div class="modal-actions"><button class="btn-ghost" id="h_clear">ล้างประวัติ</button></div>
-  `;
-  openModal('ประวัติการดู', html);
-  $$('#modalBody [data-mid]').forEach(b=> b.onclick = ()=> openManhwa(b.dataset.mid));
-  $('#h_clear').onclick = ()=> confirmDelete('ประวัติทั้งหมด', ()=>{
-    state.history = []; saveState(); openHistoryModal(); toast('ล้างประวัติแล้ว');
-  });
+    }).join('');
+
+    const n = picked.size;
+    const allOn = n === state.history.length;
+    body.innerHTML = `
+      <div class="hist-toolbar">
+        ${selecting
+          ? `<span class="hist-count">เลือก ${n} / ${state.history.length}</span>
+             <span style="display:flex;gap:6px;">
+               <button class="btn-ghost sm" id="h_all">${allOn ? 'ล้าง' : 'ทั้งหมด'}</button>
+               <button class="btn-ghost sm" id="h_cancel">ยกเลิก</button>
+             </span>`
+          : `<span class="hist-count">${state.history.length} รายการ</span>
+             <button class="btn-ghost sm" id="h_select">เลือก</button>`}
+      </div>
+      <div class="history-list">${rows}</div>
+      <div class="modal-actions">
+        ${selecting
+          ? `<button class="btn-danger" id="h_del" ${n?'':'disabled'}>ลบที่เลือก${n?` (${n})`:''}</button>`
+          : `<button class="btn-ghost" id="h_clear">ล้างประวัติ</button>`}
+      </div>`;
+
+    if(selecting){
+      body.querySelectorAll('input[data-hid]').forEach(cb=> cb.addEventListener('change', ()=>{
+        if(cb.checked) picked.add(cb.dataset.hid); else picked.delete(cb.dataset.hid);
+        Sound.click();
+        draw();
+      }));
+      $('#h_all').onclick = ()=>{
+        Sound.click();
+        if(allOn) picked.clear(); else state.history.forEach(h=> picked.add(h.id));
+        draw();
+      };
+      $('#h_cancel').onclick = ()=>{ Sound.click(); selecting = false; picked.clear(); draw(); };
+      $('#h_del').onclick = ()=>{
+        const ids = new Set(picked);
+        if(!ids.size) return;
+        confirmDelete(`ประวัติที่เลือก ${ids.size} รายการ`, ()=>{
+          state.history = state.history.filter(h=> !ids.has(h.id));
+          saveState();
+          toast(`ลบประวัติแล้ว ${ids.size} รายการ`);
+          openHistoryModal();
+        });
+      };
+    } else {
+      body.querySelectorAll('[data-mid]').forEach(b=> b.onclick = ()=> openManhwa(b.dataset.mid));
+      $('#h_select').onclick = ()=>{ Sound.click(); selecting = true; draw(); };
+      $('#h_clear').onclick = ()=> confirmDelete('ประวัติทั้งหมด', ()=>{
+        state.history = []; saveState(); openHistoryModal(); toast('ล้างประวัติแล้ว');
+      });
+    }
+    if(scroller) scroller.scrollTop = keepScroll;
+  }
+  draw();
 }
 
 /* -------------------- Modal core -------------------- */
@@ -712,10 +830,13 @@ $('#importFile').addEventListener('change', async e=>{
 =========================================================== */
 
 /* ---------- encoding helpers ---------- */
-function b64uEnc(bytes){
+function bytesToB64(bytes){
   let bin = '';
   for(let i=0;i<bytes.length;i+=0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i,i+0x8000));
-  return btoa(bin).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  return btoa(bin);
+}
+function b64uEnc(bytes){
+  return bytesToB64(bytes).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 }
 function b64uDec(str){
   str = str.replace(/-/g,'+').replace(/_/g,'/');
@@ -739,18 +860,79 @@ async function pipeBytes(bytes, transform, cap=Infinity){
   for(const c of chunks){ out.set(c,o); o += c.length; }
   return out;
 }
-const MAX_DECODED_BYTES = 4 * 1024 * 1024;   // zip-bomb guard
+const MAX_DECODED_BYTES = 4 * 1024 * 1024;   // v1 (old thumbnail links): zip-bomb guard
+const MAX_TOTAL_BYTES   = 16 * 1024 * 1024;  // v2: whole link after base64 decode
+const MAX_META_BYTES    = 2 * 1024 * 1024;   // v2: text part after inflate
+const MAX_IMG_BYTES     = 4 * 1024 * 1024;   // v2: one cover
 const MAX_ITEMS = 100;
 
-async function encodeShare(obj){
-  const bytes = new TextEncoder().encode(JSON.stringify(obj));
+/* ---------- image <-> bytes (covers are sent exactly as stored: no re-encode) ---------- */
+function dataURLToBytes(d){
+  if(typeof d !== 'string') return null;
+  const c = d.indexOf(',');
+  if(c < 0 || !/^data:image\/(jpeg|png|webp);base64$/.test(d.slice(0, c))) return null;
+  try{ return b64uDec(d.slice(c+1)); }catch(_){ return null; }
+}
+function sniffImageMime(b){       // trust the bytes, not the label (SVG etc. is rejected)
+  if(b.length > 3 && b[0]===0xFF && b[1]===0xD8 && b[2]===0xFF) return 'image/jpeg';
+  if(b.length > 8 && b[0]===0x89 && b[1]===0x50 && b[2]===0x4E && b[3]===0x47) return 'image/png';
+  if(b.length > 12 && b[0]===0x52 && b[1]===0x49 && b[2]===0x46 && b[3]===0x46 &&
+     b[8]===0x57 && b[9]===0x45 && b[10]===0x42 && b[11]===0x50) return 'image/webp';
+  return '';
+}
+
+/* ---------- v2 link format ----------
+   code = kind + base64url( [uint32 metaLen][meta][img0][img1]... )
+   kind 'b' = meta is deflate-raw compressed JSON, 'c' = plain JSON (fallback)
+   meta = {v:2, items:[{t,u,d?,e?,n}]}  n = byte length of that item's cover (0 = none)
+   Only the text is compressed: JPEG bytes don't compress, and raw bytes avoid
+   the ~33% penalty of base64-inside-JSON that v1 links had.
+   Old v1 links ('z' / 'p') are still readable. */
+async function encodeShareV2(entries){
+  const meta = {v:2, items: entries.map(e=>{
+    const o = {t:e.t, u:e.u, n: e.img ? e.img.length : 0};
+    if(e.d) o.d = e.d;
+    if(e.e !== undefined) o.e = e.e;
+    return o;
+  })};
+  let metaBytes = new TextEncoder().encode(JSON.stringify(meta));
+  let kind = 'c';
   if(typeof CompressionStream === 'function'){
-    try{ return 'z' + b64uEnc(await pipeBytes(bytes, new CompressionStream('deflate-raw'))); }catch(_){}
+    try{ metaBytes = await pipeBytes(metaBytes, new CompressionStream('deflate-raw')); kind = 'b'; }catch(_){}
   }
-  return 'p' + b64uEnc(bytes);                // uncompressed fallback
+  const imgTotal = entries.reduce((n,e)=> n + (e.img ? e.img.length : 0), 0);
+  const out = new Uint8Array(4 + metaBytes.length + imgTotal);
+  new DataView(out.buffer).setUint32(0, metaBytes.length);
+  out.set(metaBytes, 4);
+  let off = 4 + metaBytes.length;
+  for(const e of entries) if(e.img){ out.set(e.img, off); off += e.img.length; }
+  return kind + b64uEnc(out);
 }
 async function decodeShare(code){
   const kind = code[0], bytes = b64uDec(code.slice(1));
+  if(kind === 'b' || kind === 'c'){
+    if(bytes.length < 5 || bytes.length > MAX_TOTAL_BYTES) throw new Error('too-big');
+    const metaLen = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0);
+    if(metaLen === 0 || 4 + metaLen > bytes.length) throw new Error('bad-payload');
+    let metaBytes = bytes.subarray(4, 4 + metaLen);
+    if(kind === 'b'){
+      if(typeof DecompressionStream !== 'function') throw new Error('no-decompress');
+      metaBytes = await pipeBytes(metaBytes, new DecompressionStream('deflate-raw'), MAX_META_BYTES);
+    } else if(metaBytes.length > MAX_META_BYTES) throw new Error('too-big');
+    const meta = JSON.parse(new TextDecoder().decode(metaBytes));
+    if(!meta || meta.v !== 2 || !Array.isArray(meta.items)) throw new Error('bad-payload');
+    let off = 4 + metaLen;
+    const items = [];
+    for(const x of meta.items.slice(0, MAX_ITEMS)){
+      const o = (x && typeof x === 'object') ? x : {};
+      const n = (Number.isInteger(o.n) && o.n >= 0) ? o.n : 0;
+      if(n > MAX_IMG_BYTES || off + n > bytes.length) throw new Error('bad-payload');
+      items.push({t:o.t, u:o.u, d:o.d, e:o.e, bytes: n ? bytes.subarray(off, off + n) : null});
+      off += n;
+    }
+    return {v:2, items};
+  }
+  // ---- v1 (legacy thumbnail links)
   let out;
   if(kind === 'z'){
     if(typeof DecompressionStream !== 'function') throw new Error('no-decompress');
@@ -772,17 +954,23 @@ function safeHttpUrl(u){
 const normKey = u => (safeHttpUrl(u) || String(u||'').trim()).replace(/\/+$/,'').toLowerCase();
 
 function sanitizeIncoming(payload){
-  if(!payload || payload.v !== 1 || !Array.isArray(payload.items)) throw new Error('bad-payload');
+  if(!payload || !Array.isArray(payload.items) || (payload.v !== 1 && payload.v !== 2)) throw new Error('bad-payload');
   return payload.items.slice(0, MAX_ITEMS).map(x=>{
     if(!x || typeof x !== 'object') return null;
     const url = safeHttpUrl(x.u);                       // only http(s) links
     const title = String(x.t||'').trim().slice(0,200);
     if(!url || !title) return null;
     const desc = String(x.d||'').trim().slice(0,1000);
-    const b64 = typeof x.i === 'string' ? x.i : '';
-    const img = (b64 && b64.length < 150000 && /^[A-Za-z0-9+/=]+$/.test(b64))
-      ? 'data:image/jpeg;base64,' + b64 : '';
-    return {title, url, desc, img};
+    let img = '';
+    if(payload.v === 2){
+      const mime = x.bytes && x.bytes.length <= MAX_IMG_BYTES ? sniffImageMime(x.bytes) : '';
+      if(mime) img = 'data:' + mime + ';base64,' + bytesToB64(x.bytes);   // stored exactly as received
+    } else {
+      const b64 = typeof x.i === 'string' ? x.i : '';
+      if(b64 && b64.length < 150000 && /^[A-Za-z0-9+/=]+$/.test(b64)) img = 'data:image/jpeg;base64,' + b64;
+    }
+    const ep = (Number.isInteger(x.e) && x.e >= 0 && x.e <= EP_MAX) ? x.e : undefined;
+    return {title, url, desc, img, ep};
   }).filter(Boolean);
 }
 
@@ -793,7 +981,7 @@ function extractShareCode(text){
   const m = t.match(/share=([A-Za-z0-9_-]+)/);
   if(m) return m[1];
   const bare = t.replace(/\s+/g,'');
-  return /^[zp][A-Za-z0-9_-]{8,}$/.test(bare) ? bare : '';
+  return /^[zpbc][A-Za-z0-9_-]{8,}$/.test(bare) ? bare : '';
 }
 function clearShareHash(){
   if(/share=/.test(location.hash)){
@@ -854,52 +1042,61 @@ $('#selDelete').addEventListener('click', ()=>{
   });
 });
 
-/* ---------- thumbnails (keep the link short) ---------- */
-const thumbCache = new Map();
-function makeThumb(dataURL, maxW=90, quality=0.5){
-  if(thumbCache.has(dataURL)) return Promise.resolve(thumbCache.get(dataURL));
-  return new Promise(res=>{
-    const img = new Image();
-    img.onload = ()=>{
-      try{
-        const scale = Math.min(1, maxW / img.width);
-        const c = document.createElement('canvas');
-        c.width = Math.max(1, Math.round(img.width*scale));
-        c.height = Math.max(1, Math.round(img.height*scale));
-        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-        const out = c.toDataURL('image/jpeg', quality).split(',')[1] || '';
-        thumbCache.set(dataURL, out); res(out);
-      }catch(_){ res(''); }
-    };
-    img.onerror = ()=> res('');
-    img.src = dataURL;
-  });
-}
+/* ---------- building links ---------- */
+const SHARE_PREFIX = '#share=';
 
-async function buildShareURL(items, withImg){
-  const payload = {v:1, items:[]};
-  for(const m of items){
-    const o = {t:m.title, u:m.url};
-    if(m.desc) o.d = m.desc;
-    if(withImg && m.img){ const t = await makeThumb(m.img); if(t) o.i = t; }
-    payload.items.push(o);
-  }
+/* Covers go in exactly as stored (no re-encode => no quality loss). A big selection is
+   split into several links so that each one stays under maxChars. */
+async function buildShareLinks(items, withImg, maxChars){
   const base = location.href.split('#')[0];
-  return base + '#share=' + await encodeShare(payload);
+  let skipped = 0;
+  const prepared = items.map(m=>{
+    let img = null;
+    if(withImg && m.img){
+      const b = dataURLToBytes(m.img);
+      if(b && b.length <= MAX_IMG_BYTES) img = b; else skipped++;
+    }
+    const e = {t:m.title, u:m.url, img};
+    if(m.desc) e.d = m.desc;
+    if(Number.isInteger(m.ep)) e.e = m.ep;
+    const textLen = m.title.length + m.url.length + (m.desc||'').length;
+    e.cost = Math.ceil(((img ? img.length : 0) + textLen*3 + 40) * 4/3);   // est. URL chars
+    return e;
+  });
+  const startCost = base.length + SHARE_PREFIX.length + 64;
+  const groups = []; let cur = [], curCost = startCost;
+  for(const e of prepared){
+    if(cur.length && (curCost + e.cost > maxChars || cur.length >= MAX_ITEMS)){
+      groups.push(cur); cur = []; curCost = startCost;
+    }
+    cur.push(e); curCost += e.cost;
+  }
+  if(cur.length) groups.push(cur);
+  const links = [];
+  for(const g of groups){
+    const url = base + SHARE_PREFIX + await encodeShareV2(g);
+    links.push({url, count:g.length, len:url.length});
+  }
+  return {links, skipped};
 }
 
 /* ---------- share modal ---------- */
-function copyText(text, inputEl){
-  if(navigator.clipboard && window.isSecureContext){
-    return navigator.clipboard.writeText(text);
-  }
-  return new Promise((res, rej)=>{
-    try{
-      inputEl.focus(); inputEl.select();
-      document.execCommand('copy') ? res() : rej();
-    }catch(e){ rej(e); }
-  });
+async function copyText(text){
+  if(navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+  const ta = document.createElement('textarea');       // fallback (also copes with very long text)
+  ta.value = text; ta.setAttribute('readonly','');
+  ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+  document.body.appendChild(ta); ta.select();
+  let ok = false;
+  try{ ok = document.execCommand('copy'); }catch(_){}
+  ta.remove();
+  if(!ok) throw new Error('copy-failed');
 }
+function fmtLen(n){
+  return n < 10000 ? `${n.toLocaleString()} ตัวอักษร`
+                   : `${Math.round(n/1000).toLocaleString()}K ตัวอักษร (~${(n/1048576).toFixed(2)} MB)`;
+}
+const LONG_LINK = 100000;     // above this, chat apps are likely to cut the link
 
 async function openShareModal(){
   const items = state.manhwa
@@ -915,54 +1112,71 @@ async function openShareModal(){
     ${hasAnyImg ? `
     <label class="toggle-row">
       <input type="checkbox" id="s_img" checked>
-      <span>แนบรูปปก (ย่อขนาด)<small>ลิงก์จะยาวขึ้น ถ้าส่งผ่านแชตแล้วลิงก์ขาด ให้ปิดตัวเลือกนี้</small></span>
-    </label>` : ''}
-    <div class="field">
-      <label>ลิงก์แชร์</label>
-      <input type="text" class="share-url" id="s_url" readonly value="กำลังสร้างลิงก์...">
-      <div class="share-meta" id="s_meta"></div>
-    </div>
+      <span>แนบรูปปก (คุณภาพเดิม)<small>ส่งรูปตามที่เก็บไว้ในแอป ไม่ย่อซ้ำ — ลิงก์จะยาวมาก ระบบจะแบ่งเป็นหลายลิงก์ให้อัตโนมัติ ปิดตัวเลือกนี้ถ้าต้องการลิงก์สั้น</small></span>
+    </label>
+    <div class="field" id="s_sizeWrap">
+      <label>ขนาดสูงสุดต่อลิงก์</label>
+      <select id="s_size" class="share-size">
+        <option value="250000">เล็ก (~250,000 ตัวอักษร)</option>
+        <option value="500000" selected>กลาง (~500,000 ตัวอักษร) — แนะนำ</option>
+        <option value="1000000">ใหญ่ (~1,000,000 ตัวอักษร)</option>
+      </select>
+    </div>` : ''}
+    <div id="s_list"><div class="share-meta">กำลังสร้างลิงก์...</div></div>
+    <div class="share-note" id="s_note" hidden>ลิงก์ยาวแบบนี้เปิดใน Chrome ได้ (ข้อมูลอยู่ในลิงก์เอง ไม่ผ่านเซิร์ฟเวอร์) แต่แอปแชตบางแอปจะตัดหรือไม่รับข้อความที่ยาวมาก ถ้าผู้รับเปิดแล้วขึ้นว่าลิงก์ไม่สมบูรณ์ ให้ลองลดขนาดต่อลิงก์ หรือปิด “แนบรูปปก”</div>
     ${isLocal ? `<div class="share-note">ตอนนี้เปิดแอปจากที่อยู่ในเครื่อง (${escapeHTML(location.hostname||'file')}) — คนอื่นจะเปิดลิงก์นี้ไม่ได้จนกว่าจะ deploy แอปขึ้นเว็บ (Netlify / GitHub Pages ฯลฯ)</div>` : ''}
-    <div class="modal-actions">
-      ${canNativeShare ? '<button class="btn-ghost" id="s_native" disabled>แชร์ผ่านแอป</button>' : ''}
-      <button class="btn-primary" id="s_copy" disabled>คัดลอกลิงก์</button>
-    </div>
   `);
 
-  let token = 0, currentURL = '';
-  const urlInput = $('#s_url'), meta = $('#s_meta');
-  const copyBtn = $('#s_copy'), nativeBtn = $('#s_native');
+  let token = 0, links = [];
+  const list = $('#s_list'), note = $('#s_note');
+
+  function render(res){
+    links = res.links;
+    const total = links.length;
+    const anyLong = links.some(l=> l.len > LONG_LINK);
+    list.innerHTML = links.map((l,i)=>`
+      <div class="share-link">
+        <div class="share-link-head">
+          <b>${total>1 ? `ลิงก์ ${i+1}/${total}` : 'ลิงก์แชร์'}</b>
+          <small class="${l.len>LONG_LINK?'warn':''}">${l.count} เรื่อง · ${fmtLen(l.len)}</small>
+        </div>
+        <input type="text" class="share-url" readonly value="${escapeHTML(l.url.slice(0,70))}…" aria-label="ลิงก์">
+        <div class="modal-actions">
+          ${canNativeShare ? `<button class="btn-ghost" data-share="${i}">แชร์ผ่านแอป</button>` : ''}
+          <button class="btn-primary" data-copy="${i}">คัดลอกลิงก์</button>
+        </div>
+      </div>`).join('') +
+      (res.skipped ? `<div class="share-meta warn">มี ${res.skipped} เรื่องที่รูปปกใหญ่เกินไป จึงไม่ได้แนบรูป</div>` : '') +
+      (total>1 ? `<div class="share-meta">ผู้รับเปิดทีละลิงก์ แล้วกด “ยอมรับ” ของแต่ละลิงก์</div>` : '');
+    note.hidden = !anyLong;
+  }
 
   async function build(){
     const my = ++token;
-    copyBtn.disabled = true; if(nativeBtn) nativeBtn.disabled = true;
-    urlInput.value = 'กำลังสร้างลิงก์...';
+    list.innerHTML = '<div class="share-meta">กำลังสร้างลิงก์...</div>';
     const withImg = hasAnyImg ? $('#s_img').checked : false;
-    let url;
-    try{ url = await buildShareURL(items, withImg); }
-    catch(_){ if(my===token){ urlInput.value=''; meta.textContent='สร้างลิงก์ไม่สำเร็จ'; meta.className='share-meta warn'; } return; }
+    const maxChars = hasAnyImg ? parseInt($('#s_size').value, 10) : 1000000;
+    if(hasAnyImg) $('#s_sizeWrap').hidden = !withImg;
+    let res;
+    try{ res = await buildShareLinks(items, withImg, maxChars); }
+    catch(_){ if(my===token){ list.innerHTML = '<div class="share-meta warn">สร้างลิงก์ไม่สำเร็จ (หน่วยความจำไม่พอ?) ลองเลือกน้อยลงหรือปิดรูปปก</div>'; } return; }
     if(my !== token) return;              // a newer build superseded this one
-    currentURL = url;
-    urlInput.value = url;
-    const len = url.length;
-    meta.textContent = `ความยาวลิงก์ ${len.toLocaleString()} ตัวอักษร`;
-    meta.className = 'share-meta';
-    if(len > 8000){
-      meta.textContent += ' — ยาวมาก บางแอปแชทอาจตัดลิงก์ ลองปิดรูปปกหรือแชร์ทีละน้อยลง';
-      meta.className = 'share-meta warn';
-    }
-    copyBtn.disabled = false; if(nativeBtn) nativeBtn.disabled = false;
+    render(res);
   }
-  if(hasAnyImg) $('#s_img').addEventListener('change', build);
-  urlInput.addEventListener('focus', ()=> urlInput.select());
-
-  copyBtn.addEventListener('click', async ()=>{
-    try{ await copyText(currentURL, urlInput); toast('คัดลอกลิงก์แล้ว'); Sound.pop(); }
-    catch(_){ urlInput.select(); toast('กดค้างที่ช่องลิงก์เพื่อคัดลอก'); }
-  });
-  if(nativeBtn) nativeBtn.addEventListener('click', async ()=>{
-    try{ await navigator.share({title:'만화 — Manhwa Library', text:`แชร์มังฮวา ${items.length} เรื่อง`, url: currentURL}); }
-    catch(_){ /* user cancelled */ }
+  if(hasAnyImg){
+    $('#s_img').addEventListener('change', build);
+    $('#s_size').addEventListener('change', build);
+  }
+  list.addEventListener('focusin', e=>{ if(e.target.matches('.share-url')) e.target.select(); });
+  list.addEventListener('click', async e=>{
+    const c = e.target.closest('[data-copy]'), sh = e.target.closest('[data-share]');
+    if(c){
+      try{ await copyText(links[+c.dataset.copy].url); toast('คัดลอกลิงก์แล้ว'); Sound.pop(); }
+      catch(_){ toast('คัดลอกไม่สำเร็จ — ลองลดขนาดต่อลิงก์'); Sound.warn(); }
+    } else if(sh){
+      try{ await navigator.share({title:'만화 — Manhwa Library', text:`แชร์มังฮวา ${links[+sh.dataset.share].count} เรื่อง`, url: links[+sh.dataset.share].url}); }
+      catch(err){ if(err && err.name !== 'AbortError') toast('แชร์ผ่านแอปไม่สำเร็จ (ลิงก์ยาวเกินไป?) ลองกดคัดลอกแทน'); }
+    }
   });
   build();
 }
@@ -1001,7 +1215,7 @@ async function showReceive(code, fromHash){
       <div class="thumb">${it.img?`<img src="${it.img}" alt="">`:'만'}</div>
       <div class="info">
         <b>${escapeHTML(it.title)}</b>
-        <small class="host">${escapeHTML(hostOf(it.url))}</small>
+        <small class="host">${escapeHTML(hostOf(it.url))}${Number.isInteger(it.ep) ? ' · ตอนที่ ' + it.ep : ''}</small>
         ${it.desc?`<div class="rdesc">${escapeHTML(it.desc)}</div>`:''}
       </div>
       ${it.dup?'<span class="badge-dup">มีอยู่แล้ว</span>':''}
@@ -1046,7 +1260,9 @@ async function showReceive(code, fromHash){
     const now = Date.now();
     picked.forEach((it,idx)=>{
       // keep the shared order: earlier in the list = newer createdAt
-      state.manhwa.push({id:uid(), title:it.title, url:it.url, desc:it.desc, img:it.img, createdAt: now + (picked.length-idx)});
+      const item = {id:uid(), title:it.title, url:it.url, desc:it.desc, img:it.img, createdAt: now + (picked.length-idx)};
+      if(Number.isInteger(it.ep)) item.ep = it.ep;
+      state.manhwa.push(item);
     });
     saveState();
     closeModal();

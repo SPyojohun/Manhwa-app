@@ -1,5 +1,5 @@
 /* Manhwa Library — Service Worker (offline shell) */
-const CACHE = 'manhwa-v2';  // bumped: ships the share system
+const CACHE = 'manhwa-v3';  // bumped: episode counter, quick-add, history select, full-quality share
 const ASSETS = [
   './',
   './index.html',
