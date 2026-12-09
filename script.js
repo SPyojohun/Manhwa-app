@@ -189,58 +189,13 @@ document.addEventListener('click', e=>{
   togglePin(b.dataset.id);
 });
 
-/* -------------------- Status per manhwa -------------------- */
-// m.status = 'reading' | 'plan' | 'done' | 'dropped'  (none = not sorted yet). Labels live in recommend.js.
-const STATUS_KEYS = ['reading','plan','done','dropped'];
-function statusBadge(m){
-  const st = ManhwaRec.STATUSES[m.status]; if(!st) return '';
-  return `<button class="st-badge st-${m.status}" data-action="status" data-id="${m.id}" aria-label="สถานะ: ${st.label}">${st.emoji} ${st.label}</button>`;
-}
-function statusChips(current){
-  return STATUS_KEYS.map(k => `<button type="button" class="st-opt st-${k}${current===k?' on':''}" data-st="${k}" aria-pressed="${current===k}">${ManhwaRec.STATUSES[k].emoji} ${ManhwaRec.STATUSES[k].label}</button>`).join('');
-}
-// tap a badge on the library grid to change the status quickly
-function openStatusModal(id){
-  const m = state.manhwa.find(x=>x.id===id); if(!m) return;
-  openModal('สถานะ', `
-    <div class="ep-name">${escapeHTML(m.title)}</div>
-    <div class="st-pick" id="q_status">${statusChips(m.status)}</div>
-    <div class="modal-actions">
-      <button class="btn-ghost" id="q_clear">ล้างสถานะ</button>
-      <button class="btn-primary" data-close>เสร็จสิ้น</button>
-    </div>`);
-  const apply = v => { if(v) m.status = v; else delete m.status; saveState(); closeModal(); renderManhwa(); Sound.pop(); toast(v ? 'ตั้งเป็น "'+ManhwaRec.STATUSES[v].label+'" แล้ว' : 'ล้างสถานะแล้ว'); };
-  $('#q_status').addEventListener('click', e=>{ const b = e.target.closest('[data-st]'); if(b) apply(b.dataset.st); });
-  $('#q_clear').addEventListener('click', ()=> apply(''));
-}
-document.addEventListener('click', e=>{
-  const b = e.target.closest('#manhwaGrid [data-action="status"]');
-  if(!b || selectMode) return;                       // in select mode the badge lets the tap through to the card
-  e.preventDefault(); e.stopPropagation();
-  openStatusModal(b.dataset.id);
-});
-
-let statusFilter = 'all';
-function renderStatusFilter(){
-  const box = $('#statusFilter');
-  if(selectMode || state.manhwa.length === 0){ box.hidden = true; return; }
-  const count = k => state.manhwa.filter(m => m.status === k).length;
-  box.innerHTML = `<button class="sf-chip${statusFilter==='all'?' on':''}" data-sf="all">ทั้งหมด <i>${state.manhwa.length}</i></button>` +
-    STATUS_KEYS.map(k => `<button class="sf-chip st-${k}${statusFilter===k?' on':''}" data-sf="${k}">${ManhwaRec.STATUSES[k].emoji} ${ManhwaRec.STATUSES[k].label} <i>${count(k)}</i></button>`).join('');
-  box.hidden = false;
-}
-$('#statusFilter').addEventListener('click', e=>{
-  const b = e.target.closest('[data-sf]'); if(!b) return;
-  statusFilter = b.dataset.sf; Sound.click(); renderManhwa();
-});
-
 function manhwaCard(m){
   const img = m.img
     ? `<img src="${m.img}" alt="${escapeHTML(m.title)}" loading="lazy">`
     : placeholderImg();
   return `
     <div class="card" data-id="${m.id}">
-      <div class="card-img">${img}${statusBadge(m)}${pinBtn(m)}</div>
+      <div class="card-img">${img}${pinBtn(m)}</div>
       <div class="card-body">
         <div class="card-title">${escapeHTML(m.title)}</div>
         ${Number.isInteger(m.ep) ? `<div class="card-ep">ตอนที่ ${m.ep}</div>` : ''}
@@ -329,9 +284,6 @@ function renderManhwa(){
   $('#btnQuickAdd').hidden = selectMode;
   renderToday();
   renderPinned();
-  renderStatusFilter();
-  $('#libBar').hidden = selectMode || state.manhwa.length===0;
-  renderStreakChip();
   if(state.manhwa.length===0){
     if(selectMode){ selectMode=false; selectedIds.clear(); document.body.classList.remove('selecting'); $('#selectBar').hidden=true; $('#btnQuickAdd').hidden=false; }
     grid.classList.remove('selecting');
@@ -341,10 +293,8 @@ function renderManhwa(){
   }
   $('#manhwaEmpty').classList.remove('show');
   // sort newest first
-  const filtering = !selectMode && statusFilter !== 'all';
-  const list = state.manhwa.filter(m => !filtering || m.status === statusFilter).sort((a,b)=> b.createdAt - a.createdAt);
-  grid.innerHTML = list.length ? list.map(manhwaCard).join('')
-    : `<p class="filter-empty">ยังไม่มีเรื่องที่ "${ManhwaRec.STATUSES[statusFilter]?.label||''}" — แตะที่เรื่องแล้วเลือกสถานะได้เลย</p>`;
+  const list = [...state.manhwa].sort((a,b)=> b.createdAt - a.createdAt);
+  grid.innerHTML = list.map(manhwaCard).join('');
 
   grid.querySelectorAll('[data-action="open"]').forEach(b=>{
     b.addEventListener('click', e=>{ openManhwa(b.dataset.id); });
@@ -379,7 +329,6 @@ function openManhwa(id){
   saveState();
   // open in default browser (new tab => system handles it)
   window.open(m.url, '_blank', 'noopener,noreferrer');
-  recordRead();                                  // a day of reading for the streak
 }
 
 /* -------------------- Episode counter -------------------- */
@@ -436,7 +385,6 @@ $('#btnQuickAdd').addEventListener('click', ()=>{ Sound.click(); openManhwaForm(
 function openManhwaForm(id){
   const editing = state.manhwa.find(m => m.id===id);
   let imgData = editing?.img || '';
-  let statusVal = editing?.status || '';
 
   openModal(editing ? 'แก้ไขมังฮวา' : 'เพิ่มมังฮวา', `
     <div class="field">
@@ -450,10 +398,6 @@ function openManhwaForm(id){
     <div class="field">
       <label>คำอธิบาย <small>(ไม่บังคับ)</small></label>
       <textarea id="f_desc" placeholder="แนวเรื่อง / โน้ตส่วนตัว">${escapeHTML(editing?.desc||'')}</textarea>
-    </div>
-    <div class="field">
-      <label>สถานะ <small>(ไม่บังคับ — แตะอีกครั้งเพื่อยกเลิก)</small></label>
-      <div class="st-pick" id="f_status">${statusChips(editing?.status)}</div>
     </div>
     <div class="field">
       <label>รูปปก <small>(ไม่บังคับ — ถ้าไม่ใส่ จะใช้รูป "만화")</small></label>
@@ -472,11 +416,6 @@ function openManhwaForm(id){
     </div>
   `);
 
-  $('#f_status').addEventListener('click', e=>{
-    const b = e.target.closest('[data-st]'); if(!b) return;
-    statusVal = (statusVal === b.dataset.st) ? '' : b.dataset.st;
-    $$('#f_status .st-opt').forEach(o=>{ const on = o.dataset.st === statusVal; o.classList.toggle('on', on); o.setAttribute('aria-pressed', String(on)); });
-  });
   $('#f_pickImg').addEventListener('click', ()=> $('#f_imgInput').click());
   $('#f_imgInput').addEventListener('change', async (e)=>{
     const file = e.target.files[0]; if(!file) return;
@@ -495,10 +434,9 @@ function openManhwaForm(id){
     if(!url){ toast('กรุณาใส่ URL'); return; }
     if(editing){
       Object.assign(editing, {title, url, desc, img:imgData});
-      if(statusVal) editing.status = statusVal; else delete editing.status;
       toast('บันทึกแล้ว');
     } else {
-      state.manhwa.push({id:uid(), title, url, desc, img:imgData, createdAt:Date.now(), ...(statusVal ? {status:statusVal} : {})});
+      state.manhwa.push({id:uid(), title, url, desc, img:imgData, createdAt:Date.now()});
       toast('เพิ่มแล้ว');
     }
     saveState();
@@ -559,11 +497,10 @@ function openCollectionForm(id){
   let selected = new Set(editing?.items || []);
 
   const itemsHTML = state.manhwa.map(m=>`
-    <label class="pick-row${selected.has(m.id)?' on':''}">
-      <input type="checkbox" class="pick-cb" data-mid="${m.id}" ${selected.has(m.id)?'checked':''}>
-      <span class="pick-box" aria-hidden="true">${CHECK_SVG}</span>
-      <span class="pick-cover">${m.img?`<img src="${m.img}" alt="" loading="lazy">`:'만'}</span>
-      <span class="pick-name"><b>${escapeHTML(m.title)}</b>${Number.isInteger(m.ep)?`<small>ตอนที่ ${m.ep}</small>`:''}</span>
+    <label class="check-row">
+      <input type="checkbox" data-mid="${m.id}" ${selected.has(m.id)?'checked':''}>
+      <span class="thumb">${m.img?`<img src="${m.img}">`:'만'}</span>
+      <span>${escapeHTML(m.title)}</span>
     </label>`).join('') || '<p style="padding:12px;color:var(--ink-soft);font-size:13px;">ยังไม่มีมังฮวา</p>';
 
   openModal(editing?'แก้ไขคอลเล็กชั่น':'สร้างคอลเล็กชั่น', `
@@ -581,16 +518,8 @@ function openCollectionForm(id){
       </div>
       <input type="file" id="c_imgInput" accept="image/*" hidden>
     </div>
-    <div class="field pick-field">
-      <div class="pick-head">
-        <span class="pick-title"><span class="kr-mini">컬렉션</span> เลือกมังฮวาในคอลเล็กชั่น</span>
-        <span class="pick-count" id="c_count">0/0</span>
-      </div>
-      <div class="pick-tools">
-        <button type="button" class="pick-tool" id="c_all">เลือกทั้งหมด</button>
-        <button type="button" class="pick-tool" id="c_none">ล้างที่เลือก</button>
-      </div>
-      <div class="pick-list" id="c_items">${itemsHTML}</div>
+    <div class="field"><label>เลือกมังฮวาในคอลเล็กชั่น</label>
+      <div class="check-list" id="c_items">${itemsHTML}</div>
     </div>
     <div class="modal-actions">
       <button class="btn-ghost" data-close>ยกเลิก</button>
@@ -606,25 +535,10 @@ function openCollectionForm(id){
   };
   $('#c_clearImg').onclick = ()=>{ imgData=''; $('#c_imgPreview').innerHTML='만화'; };
 
-  const updatePickCount = ()=>{ $('#c_count').textContent = selected.size + '/' + state.manhwa.length; };
-  updatePickCount();
   $('#c_items').addEventListener('change', e=>{
     const cb = e.target;
-    if(!cb.matches || !cb.matches('.pick-cb')) return;
     if(cb.checked) selected.add(cb.dataset.mid); else selected.delete(cb.dataset.mid);
-    cb.closest('.pick-row').classList.toggle('on', cb.checked);
-    updatePickCount();
   });
-  const setAllPicked = on =>{
-    $$('#c_items .pick-cb').forEach(cb=>{
-      cb.checked = on;
-      cb.closest('.pick-row').classList.toggle('on', on);
-      if(on) selected.add(cb.dataset.mid); else selected.delete(cb.dataset.mid);
-    });
-    updatePickCount(); Sound.click();
-  };
-  $('#c_all').onclick  = ()=> setAllPicked(true);
-  $('#c_none').onclick = ()=> setAllPicked(false);
 
   $('#c_save').onclick = ()=>{
     const name = $('#c_name').value.trim();
@@ -762,9 +676,6 @@ document.querySelectorAll('.more-item').forEach(it=>{
     else if(a==='export') exportData();
     else if(a==='import') $('#importFile').click();
     else if(a==='receive') openReceiveModal();
-    else if(a==='streak') openStreakModal();
-    else if(a==='rec-toggle') toggleRecommend();
-    else if(a==='recommend') openRecommendSettings();
     else if(a==='update') forceUpdate();
     else if(a==='install') triggerInstall();
   });
@@ -927,7 +838,7 @@ function confirmDelete(what, onConfirm){
 
 /* -------------------- Export / Import -------------------- */
 function exportData(){
-  const blob = new Blob([JSON.stringify({...state, streak: streakState},null,2)], {type:'application/json'});
+  const blob = new Blob([JSON.stringify(state,null,2)], {type:'application/json'});
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   const ts = new Date().toISOString().slice(0,10);
@@ -951,7 +862,6 @@ $('#importFile').addEventListener('change', async e=>{
         heroines: data.heroines||[],
         history: data.history||[],
       };
-      if(data.streak){ streakState = ManhwaRec.normStreak(data.streak); await saveStreak(); }
       await saveState();
       renderManhwa();
       toast('นำเข้าข้อมูลแล้ว');
@@ -1707,7 +1617,7 @@ function openReceiveModal(){
 }
 
 /* -------------------- PWA service worker -------------------- */
-const APP_VERSION = '6';   // keep in step with CACHE in sw.js (manhwa-v6)
+const APP_VERSION = '4';   // keep in step with CACHE in sw.js (manhwa-v4)
 $('#appVersion').textContent = 'เวอร์ชัน ' + APP_VERSION + ' · แตะเพื่อดึงเวอร์ชันล่าสุด';
 
 if('serviceWorker' in navigator){
@@ -1747,7 +1657,7 @@ async function forceUpdate(){
       await Promise.all(keys.map(k=> caches.delete(k)));
     }
     // refresh the browser's HTTP cache too (GitHub Pages sends max-age=600)
-    await Promise.all(['./','index.html','style.css','script.js','qr.js','recommend.js','manifest.json','sw.js']
+    await Promise.all(['./','index.html','style.css','script.js','qr.js','manifest.json','sw.js']
       .map(u=> fetch(u, {cache:'reload'}).catch(()=>{})));
   }catch(_){}
   location.reload();
@@ -1813,320 +1723,13 @@ async function triggerInstall(){
 // Hide install item when running as installed PWA
 if(isStandalone()) showInstallItem(false);
 
-/* -------------------- Recommended manhwa -------------------- */
-// Greeting -> "แนะนำสำหรับคุณ" -> cover -> name.  Greetings live in recommend.js (10 of them).
-// - In the app: a card slides in every 4 hours (checked on open, on return to the app, and once a minute while open).
-// - Outside the app: a system notification every ~4 hours (the browser decides the real timing), via Periodic Background Sync (Chrome/Edge on Android, installed app).
-// Prefs live in IndexedDB ('rec_prefs') so the service worker can read them too.
-let recPrefs = {enabled:false, lastAt:0, lastId:''};
-async function loadRecPrefs(){
-  try{ recPrefs = {...recPrefs, ...((await dbGet('rec_prefs')) || {})}; }catch(_){}
-}
-function saveRecPrefs(){ return dbSet('rec_prefs', recPrefs).catch(()=>{}); }
-
-function hideRecCard(){
-  const c = $('#recCard'); if(!c) return;
-  c.classList.add('out');
-  setTimeout(()=> c.remove(), 220);
-}
-function showRecCard(m, greeting, opts){
-  opts = opts || {};
-  const old = $('#recCard'); if(old) old.remove();
-  const el = document.createElement('div');
-  el.className = 'rec-card'; el.id = 'recCard'; el.setAttribute('role','status');
-  el.innerHTML = `
-    <button class="rec-x" data-rec="close" aria-label="ปิด">
-      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
-    </button>
-    <div class="rec-greet">${escapeHTML(greeting)}</div>
-    <div class="rec-label">${opts.surprise ? '<span class="kr-mini">랜덤</span> สุ่มมาให้เธอแล้วน้า' : `<span class="kr-mini">추천</span> ${ManhwaRec.RECOMMEND_LABEL}`}</div>
-    <div class="rec-cover">${m.img ? `<img src="${m.img}" alt="">` : placeholderImg()}</div>
-    <div class="rec-title">“${escapeHTML(m.title)}”</div>
-    <div class="rec-actions">
-      ${opts.surprise ? '<button class="btn-ghost sm" data-rec="reroll">สุ่มใหม่</button>' : '<button class="btn-ghost sm" data-rec="later">ไว้ก่อนน้า</button>'}
-      <button class="btn-primary sm" data-rec="open">อ่านเลย</button>
-    </div>`;
-  el.addEventListener('click', e=>{
-    const b = e.target.closest('[data-rec]'); if(!b) return;
-    const act = b.dataset.rec;
-    if(act === 'reroll'){                                   // surprise me again (never the same one twice in a row)
-      const n = ManhwaRec.pickSurprise(state.manhwa, m.id, Math.random, state.history);
-      if(n){ showRecCard(n, ManhwaRec.randomGreeting(), opts); return; }
-    }
-    if(act === 'open') openManhwa(m.id);
-    if(act === 'later'){ toast(ManhwaRec.randomLaterReply()); Sound.soft(); }   // she answers back
-    if(act !== 'reroll') hideRecCard();
-  });
-  document.body.appendChild(el);
-  Sound.pop();
-}
-
-function pickRec(){
-  return ManhwaRec.pickRecommendation(state.manhwa, recPrefs.lastId, Math.random, state.history);
-}
-// every 4 hours (and never during quiet hours — see recommend.js)
-async function maybeShowRec(){
-  if(!ManhwaRec.isDue(recPrefs)) return;
-  if(state.manhwa.length === 0 || !$('#modal').hidden || document.hidden) return;
-  const m = pickRec(); if(!m) return;
-  recPrefs.lastAt = Date.now(); recPrefs.lastId = m.id;
-  await saveRecPrefs();
-  showRecCard(m, ManhwaRec.randomGreeting());
-}
-document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) maybeShowRec(); });
-setInterval(maybeShowRec, 60*1000);   // app left open: still pick up the 4-hour mark
-
-// system notification (used for "send a sample")
-async function sendRecNotification(m){
-  const n = ManhwaRec.buildNotification(m);
-  const reg = ('serviceWorker' in navigator) ? await navigator.serviceWorker.ready : null;
-  const show = o => { if(reg) return reg.showNotification(n.title, o); const p = {...o}; delete p.actions; return new Notification(n.title, p); };
-  try{ await show(n.options); }
-  catch(_){ const o = {...n.options}; delete o.image; await show(o); }   // some browsers reject the big image
-}
-
-async function enableRecommend(){
-  let perm = ('Notification' in window) ? Notification.permission : 'unsupported';
-  if(perm === 'default'){ try{ perm = await Notification.requestPermission(); }catch(_){} }
-  recPrefs.enabled = true;
-  await saveRecPrefs();
-  let bg = false;
-  try{
-    const reg = await navigator.serviceWorker.ready;
-    if(perm === 'granted' && reg.periodicSync){
-      await reg.periodicSync.register('manhwa-daily-rec', {minInterval: ManhwaRec.REC_INTERVAL_MS});
-      bg = true;
-    }
-  }catch(_){}
-  return {perm, bg};
-}
-async function disableRecommend(){
-  recPrefs.enabled = false; await saveRecPrefs();
-  try{ const reg = await navigator.serviceWorker.ready; if(reg.periodicSync) await reg.periodicSync.unregister('manhwa-daily-rec'); }catch(_){}
-}
-
-// keeps the on/off row in the More menu in step with recPrefs.enabled
-function refreshRecToggle(){
-  const it = $('#recToggleItem'); if(!it) return;
-  const on = !!recPrefs.enabled;
-  it.setAttribute('aria-checked', on ? 'true' : 'false');
-  $('#recToggleTrack').classList.toggle('on', on);
-  $('#recToggleState').textContent = on ? 'เปิดอยู่ — ทุก 4 ชั่วโมง (แตะเพื่อปิด)' : 'ปิดอยู่ — แตะเพื่อเปิด';
-}
-// one tap from the More menu
-async function toggleRecommend(){
-  if(recPrefs.enabled){
-    await disableRecommend(); refreshRecToggle(); toast('ปิดแจ้งเตือนแล้ว');
-  } else {
-    const r = await enableRecommend(); refreshRecToggle();
-    toast(r.bg ? 'เปิดแจ้งเตือนแล้ว ✓' : r.perm === 'granted' ? 'เปิดแล้ว ✓ (แสดงเมื่อเปิดแอป)' : 'เปิดแล้ว ✓ แสดงการ์ดในแอป');
-  }
-  Sound.pop();
-}
-
-function openRecommendSettings(){
-  const supported = 'Notification' in window;
-  const denied = supported && Notification.permission === 'denied';
-  openModal('แจ้งเตือนมังฮวาแนะนำ', `
-    <div class="rec-preview">
-      <div class="rec-greet" id="recGreetPreview">${escapeHTML(ManhwaRec.GREETINGS[0])}</div>
-      <div class="rec-label"><span class="kr-mini">추천</span> ${ManhwaRec.RECOMMEND_LABEL}</div>
-      <div class="rec-cover sm"><span class="kr">만화</span></div>
-      <div class="rec-title">“ชื่อมังฮวา”</div>
-    </div>
-    <p class="rec-note">ทักทายด้วยข้อความสุ่ม (มี ${ManhwaRec.GREETINGS.length} แบบ) พร้อมรูปปกและชื่อเรื่องที่แนะนำจากคลังของคุณ ทุก 4 ชั่วโมง (เว้นช่วงดึก 00:00–07:00)</p>
-    <label class="rec-switch"><input type="checkbox" id="rec_on" ${recPrefs.enabled?'checked':''}>
-      <span class="rec-track"><i></i></span><b>เปิดแจ้งเตือน</b></label>
-    <p class="rec-note" id="rec_status"></p>
-    <div class="modal-actions">
-      <button class="btn-ghost" id="rec_test">ส่งตัวอย่างเดี๋ยวนี้</button>
-      <button class="btn-primary" data-close>เสร็จสิ้น</button>
-    </div>`);
-  const status = $('#rec_status');
-  const setStatus = t => { status.textContent = t; };
-  if(!supported) setStatus('เบราว์เซอร์นี้ไม่รองรับแจ้งเตือนของระบบ — จะแสดงการ์ดแนะนำในแอปแทน');
-  else if(denied) setStatus('การแจ้งเตือนของระบบถูกบล็อก (เปิดได้ที่ตั้งค่าเบราว์เซอร์) — ตอนนี้จะแสดงการ์ดแนะนำในแอปแทน');
-  $('#rec_on').addEventListener('change', async e=>{
-    if(e.target.checked){
-      const r = await enableRecommend(); refreshRecToggle();
-      setStatus(r.bg ? 'เปิดแล้ว ✓ จะส่งแจ้งเตือนทุก ~4 ชั่วโมงแม้ไม่ได้เปิดแอป (Chrome เป็นผู้เลือกเวลาเอง อาจห่างกว่านี้)'
-        : r.perm === 'granted' ? 'เปิดแล้ว ✓ เบราว์เซอร์นี้ส่งเบื้องหลังไม่ได้ — จะแสดงการ์ดแนะนำทุก 4 ชั่วโมงขณะเปิดแอป'
-        : 'เปิดแล้ว ✓ จะแสดงการ์ดแนะนำทุก 4 ชั่วโมงขณะเปิดแอป');
-    } else { await disableRecommend(); refreshRecToggle(); setStatus('ปิดแล้ว'); }
-  });
-  $('#rec_test').addEventListener('click', async ()=>{
-    const m = pickRec();
-    if(!m){ toast('ต้องมีมังฮวาในคลังก่อน'); Sound.warn(); return; }
-    const greeting = ManhwaRec.randomGreeting();
-    $('#recGreetPreview').textContent = greeting;
-    if(supported && Notification.permission === 'default'){ try{ await Notification.requestPermission(); }catch(_){} }
-    if(supported && Notification.permission === 'granted'){
-      try{ await sendRecNotification(m); toast('ส่งแจ้งเตือนตัวอย่างแล้ว'); return; }catch(_){}
-    }
-    closeModal(); showRecCard(m, greeting);
-  });
-}
-
-/* -------------------- Surprise me -------------------- */
-$('#btnSurprise').addEventListener('click', ()=>{
-  const m = ManhwaRec.pickSurprise(state.manhwa, null, Math.random, state.history);
-  if(!m){ toast('ยังไม่มีเรื่องให้สุ่ม'); Sound.warn(); return; }
-  showRecCard(m, ManhwaRec.randomGreeting(), {surprise:true});
-});
-
-/* -------------------- Reading streak + certificates -------------------- */
-// A day counts when you open a manhwa to read (from the app, or "อ่านเลย" on a notification).
-// Every 25 days in a row = a certificate, shown in the middle of the screen with a girlfriend-style congrats.
-// Saved in IndexedDB ('streak_v1', separate from the library so the service worker can update it) and included in backups.
-const FIRE_SVG = '<svg viewBox="0 0 24 24" class="fire" aria-hidden="true"><defs><linearGradient id="fireG" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#ff4d4d"/><stop offset=".55" stop-color="#ff8a2b"/><stop offset="1" stop-color="#ffc83d"/></linearGradient></defs><path d="M12 2.5c.6 3.2-1.2 4.8-2.8 6.9C7.6 11.5 6.5 13.2 6.5 15.4a5.5 5.5 0 0 0 11 0c0-2.1-.9-3.6-2.1-4.9-.3 1.6-1 2.6-2.2 3.1.6-3.4-.1-8.1-1.2-11.1z" fill="url(#fireG)"/><path d="M12 21a3 3 0 0 0 3-3c0-1.6-1.1-2.5-2-3.6-.3 1-.9 1.6-1.6 1.9.2-1.3-.1-2.6-.9-3.6-.9 1.1-1.5 2.4-1.5 5.3a3 3 0 0 0 3 3z" fill="#fff3b0"/></svg>';
-let streakState = ManhwaRec.normStreak();
-async function loadStreak(){ try{ streakState = ManhwaRec.normStreak(await dbGet('streak_v1')); }catch(_){} }
-function saveStreak(){ return dbSet('streak_v1', streakState).catch(()=>{}); }
-
-function renderStreakChip(){
-  const chip = $('#streakChip'); if(!chip) return;
-  const n = ManhwaRec.currentStreak(streakState, Date.now());
-  $('#streakText').textContent = n > 0 ? n + ' วัน' : 'เริ่มสตรีค';
-  chip.classList.toggle('hot', n > 0);
-}
-async function recordRead(){
-  try{
-    await loadStreak();
-    const r = ManhwaRec.advanceStreak(streakState, Date.now());
-    streakState = r.streak;
-    if(r.changed) await saveStreak();
-    renderStreakChip();
-    if(r.cert) checkPendingCert();
-  }catch(_){}
-}
-// show a waiting certificate (only while the app is on screen; one at a time)
-async function checkPendingCert(){
-  if(document.hidden || $('#certOverlay') || !streakState.pending.length) return;
-  const date = streakState.pending.shift();
-  await saveStreak();
-  const cert = streakState.certs.find(c => c.date === date);
-  if(cert) showCertificate(cert); else checkPendingCert();
-}
-document.addEventListener('visibilitychange', async ()=>{
-  if(document.hidden) return;
-  await loadStreak(); renderStreakChip(); checkPendingCert();     // the service worker may have updated it
-});
-
-function certMessage(cert){ return ManhwaRec.STREAK_MESSAGES[cert.msg % ManhwaRec.STREAK_MESSAGES.length]; }
-function certDate(cert){ return new Date(cert.date).toLocaleDateString('th-TH', {day:'numeric', month:'long', year:'numeric'}); }
-
-function showCertificate(cert){
-  const old = $('#certOverlay'); if(old) old.remove();
-  const el = document.createElement('div');
-  el.className = 'cert-backdrop'; el.id = 'certOverlay';
-  el.innerHTML = `
-    <div class="cert-hearts" aria-hidden="true">${Array.from({length:14}, (_,i)=>`<i style="--x:${(i*7+5)%96}%;--d:${(i%5)*0.35}s;--s:${0.7+(i%4)*0.25}">♥</i>`).join('')}</div>
-    <div class="cert" role="dialog" aria-modal="true" aria-label="เกียรติบัตร ${cert.days} วัน">
-      <div class="cert-head"><span class="kr-mini">증서</span> เกียรติบัตร</div>
-      <div class="cert-sub">อ่านมังฮวาต่อเนื่อง</div>
-      <div class="cert-num">${cert.days}</div>
-      <div class="cert-unit">วัน</div>
-      <div class="cert-fire">${FIRE_SVG}</div>
-      <div class="cert-msg">${escapeHTML(certMessage(cert))}</div>
-      <div class="cert-date">${certDate(cert)}</div>
-      <div class="cert-actions">
-        <button class="btn-ghost sm" data-cert="save">บันทึกรูป</button>
-        <button class="btn-primary sm" data-cert="close">ปิด</button>
-      </div>
-    </div>`;
-  el.addEventListener('click', e=>{
-    const b = e.target.closest('[data-cert]');
-    if(b && b.dataset.cert === 'save'){ saveCertificateImage(cert); return; }
-    if((b && b.dataset.cert === 'close') || e.target === el){ el.remove(); checkPendingCert(); }
-  });
-  document.body.appendChild(el);
-  Sound.pop();
-}
-
-// draw the certificate as a PNG (1080x1350) and share / download it
-function wrapLines(g, text, maxW){
-  const segs = (window.Intl && Intl.Segmenter) ? [...new Intl.Segmenter('th', {granularity:'word'}).segment(text)].map(x=>x.segment) : [...text];
-  const lines = []; let cur = '';
-  for(const sg of segs){
-    if(g.measureText(cur + sg).width > maxW && cur){ lines.push(cur.trim()); cur = sg; } else cur += sg;
-  }
-  if(cur.trim()) lines.push(cur.trim());
-  return lines;
-}
-async function saveCertificateImage(cert){
-  const W = 1080, H = 1350, c = document.createElement('canvas'); c.width = W; c.height = H;
-  const g = c.getContext('2d');
-  try{ await Promise.all([document.fonts.load('700 80px Prompt'), document.fonts.load('900 40px "Noto Sans KR"')]); }catch(_){}
-  const bg = g.createLinearGradient(0,0,W,H); bg.addColorStop(0,'#fff5f8'); bg.addColorStop(1,'#ffd6e1');
-  g.fillStyle = bg; g.fillRect(0,0,W,H);
-  g.strokeStyle = '#ff8fae'; g.lineWidth = 10; g.strokeRect(50,50,W-100,H-100);
-  g.strokeStyle = '#ffb6c8'; g.lineWidth = 3; g.strokeRect(80,80,W-160,H-160);
-  g.textAlign = 'center'; g.textBaseline = 'alphabetic';
-  g.fillStyle = '#d94d75'; g.font = '900 54px "Noto Sans KR", Prompt, sans-serif'; g.fillText('증서 · เกียรติบัตร', W/2, 230);
-  g.fillStyle = '#7a5868'; g.font = '400 44px Prompt, sans-serif'; g.fillText('อ่านมังฮวาต่อเนื่อง', W/2, 310);
-  g.fillStyle = '#ff6f96'; g.font = '700 340px Prompt, sans-serif'; g.fillText(String(cert.days), W/2, 650);
-  g.fillStyle = '#d94d75'; g.font = '700 76px Prompt, sans-serif'; g.fillText('วัน', W/2, 740);
-  // flame
-  g.save(); g.translate(W/2-90, 760); g.scale(7.5,7.5);
-  const fg = g.createLinearGradient(0,21,0,2.5);            // made after the transform: coordinates are in the 24x24 flame space
-  fg.addColorStop(0,'#ff4d4d'); fg.addColorStop(.55,'#ff8a2b'); fg.addColorStop(1,'#ffc83d');
-  g.fillStyle = fg; g.fill(new Path2D('M12 2.5c.6 3.2-1.2 4.8-2.8 6.9C7.6 11.5 6.5 13.2 6.5 15.4a5.5 5.5 0 0 0 11 0c0-2.1-.9-3.6-2.1-4.9-.3 1.6-1 2.6-2.2 3.1.6-3.4-.1-8.1-1.2-11.1z'));
-  g.fillStyle = '#fff3b0'; g.fill(new Path2D('M12 21a3 3 0 0 0 3-3c0-1.6-1.1-2.5-2-3.6-.3 1-.9 1.6-1.6 1.9.2-1.3-.1-2.6-.9-3.6-.9 1.1-1.5 2.4-1.5 5.3a3 3 0 0 0 3 3z'));
-  g.restore();
-  g.fillStyle = '#3d2230'; g.font = '600 46px Prompt, sans-serif';
-  wrapLines(g, certMessage(cert), W-260).forEach((ln,i)=> g.fillText(ln, W/2, 1050 + i*68));
-  g.fillStyle = '#7a5868'; g.font = '400 38px Prompt, sans-serif'; g.fillText(certDate(cert), W/2, H-150);
-  c.toBlob(async blob=>{
-    if(!blob){ toast('บันทึกรูปไม่สำเร็จ'); return; }
-    const file = new File([blob], `manhwa-streak-${cert.days}-days.png`, {type:'image/png'});
-    if(navigator.canShare && navigator.canShare({files:[file]})){
-      try{ await navigator.share({files:[file]}); return; }catch(e){ if(e && e.name === 'AbortError') return; }
-    }
-    const url = URL.createObjectURL(blob), a = document.createElement('a');
-    a.href = url; a.download = file.name; a.click(); setTimeout(()=> URL.revokeObjectURL(url), 4000);
-    toast('บันทึกรูปแล้ว');
-  }, 'image/png');
-}
-
-function openStreakModal(){
-  const now = Date.now(), n = ManhwaRec.currentStreak(streakState, now), step = ManhwaRec.STREAK_STEP;
-  const next = (Math.floor(n/step)+1) * step, left = next - n;
-  const readToday = streakState.lastDay === ManhwaRec.dayIndex(now);
-  const pct = Math.round(((n % step) / step) * 100);
-  const certs = [...streakState.certs].reverse();
-  openModal('สตรีคการอ่าน', `
-    <div class="streak-hero">
-      <div class="streak-fire">${FIRE_SVG}</div>
-      <div class="streak-big">${n}<small> วัน</small></div>
-      <p class="rec-note" style="text-align:center">${readToday ? 'วันนี้อ่านแล้ว ✓ เก่งมากก~' : n>0 ? 'วันนี้ยังไม่ได้อ่านน้า อย่าให้สตรีคหลุดนะ 🥺' : 'เปิดอ่านมังฮวาสักเรื่องวันนี้ เพื่อเริ่มนับสตรีค 💕'}</p>
-    </div>
-    <div class="streak-bar"><i style="width:${pct}%"></i></div>
-    <p class="rec-note" style="text-align:center">อีก <b>${left}</b> วัน ถึงเกียรติบัตร ${next} วัน · สตรีคสูงสุด ${streakState.best} วัน</p>
-    <div class="cert-list">${certs.length ? certs.map(c => `
-      <button class="cert-row" data-days="${c.days}" data-date="${c.date}">
-        <span class="cert-row-ic">${'<svg viewBox="0 0 24 24"><path d="M12 2.5c.6 3.2-1.2 4.8-2.8 6.9C7.6 11.5 6.5 13.2 6.5 15.4a5.5 5.5 0 0 0 11 0c0-2.1-.9-3.6-2.1-4.9-.3 1.6-1 2.6-2.2 3.1.6-3.4-.1-8.1-1.2-11.1z" fill="currentColor"/></svg>'}</span>
-        <span><b>เกียรติบัตร ${c.days} วัน</b><small>${certDate(c)}</small></span>
-        <span class="cert-row-go">ดู</span>
-      </button>`).join('') : '<p class="rec-note" style="text-align:center">ยังไม่มีเกียรติบัตร — อ่านต่อเนื่องครบ '+step+' วันแรกเลยน้า 🌷</p>'}</div>
-    <div class="modal-actions"><button class="btn-primary" data-close>ปิด</button></div>`);
-  $$('#modalBody .cert-row').forEach(b => b.addEventListener('click', ()=>{
-    const cert = streakState.certs.find(c => c.days === +b.dataset.days && c.date === +b.dataset.date);
-    if(cert){ closeModal(); showCertificate(cert); }
-  }));
-}
-$('#streakChip').addEventListener('click', ()=>{ Sound.click(); openStreakModal(); });
-
 /* -------------------- Init -------------------- */
 (async function init(){
   await loadState();
-  await loadRecPrefs();
-  await loadStreak();
-  refreshRecToggle();
   renderManhwa();
   // opened via a share link?
   const code = extractShareCode(location.hash);
   if(code) showReceive(code, true);
-  else { setTimeout(maybeShowRec, 900); checkPendingCert(); }
 })();
 window.addEventListener('hashchange', ()=>{
   const code = extractShareCode(location.hash);
