@@ -167,20 +167,21 @@
 
   // arguments for registration.showNotification(title, options)
   function buildNotification(m, greeting){
+    greeting = greeting || randomGreeting();
     const options = {
       body: RECOMMEND_LABEL + '\n“' + m.title + '”',
       icon: 'icons/icon-192.png',
       badge: 'icons/favicon.png',
       tag: 'manhwa-recommend',
       renotify: true,
-      data: { id: m.id, url: m.url || '' },
+      data: { id: m.id, url: m.url || '', greeting },
       actions: [
         { action: 'read',  title: 'อ่านเลย 📖' },
         { action: 'later', title: 'ไว้ก่อนน้า 🥺' }
       ]
     };
     if(m.img) options.image = m.img;           // the cover
-    return { title: greeting || randomGreeting(), options };
+    return { title: greeting, options };
   }
 
   root.ManhwaRec = {
