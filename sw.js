@@ -1,13 +1,15 @@
 /* Manhwa Library — Service Worker (offline shell)
    Strategy: NETWORK-FIRST for the app's own files (so a new deploy shows up right away),
    falling back to the cache only when offline. Bump CACHE when you want old caches purged. */
-const CACHE = 'manhwa-v4';  // v4: pinning + episodes + QR share (adds qr.js)
+const CACHE = 'manhwa-v6';  // v6: status, surprise, smart picks, streak + certificates, notification replies
+importScripts('recommend.js');
 const ASSETS = [
   './',
   './index.html',
   './style.css',
   './script.js',
   './qr.js',
+  './recommend.js',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -52,4 +54,80 @@ self.addEventListener('fetch', e=>{
       return Response.error();
     }
   })());
+});
+
+/* ---------------- Recommended manhwa (every 4 hours) ----------------
+   Runs from Periodic Background Sync (Chrome/Edge on Android, installed app).
+   Reads the library straight from IndexedDB; does nothing unless the user turned it on. */
+function idbGet(key){
+  return new Promise((res)=>{
+    const rq = indexedDB.open('manhwa_library', 1);
+    rq.onerror = ()=> res(undefined);
+    rq.onsuccess = ()=>{
+      try{
+        const db = rq.result;
+        const r = db.transaction('kv','readonly').objectStore('kv').get(key);
+        r.onsuccess = ()=> res(r.result);
+        r.onerror = ()=> res(undefined);
+      }catch(_){ res(undefined); }
+    };
+  });
+}
+function idbSet(key, val){
+  return new Promise((res)=>{
+    const rq = indexedDB.open('manhwa_library', 1);
+    rq.onerror = ()=> res();
+    rq.onsuccess = ()=>{
+      try{
+        const tx = rq.result.transaction('kv','readwrite');
+        tx.objectStore('kv').put(val, key);
+        tx.oncomplete = ()=> res(); tx.onerror = ()=> res();
+      }catch(_){ res(); }
+    };
+  });
+}
+
+async function sendRecommendation(){
+  const prefs = (await idbGet('rec_prefs')) || {};
+  if(!ManhwaRec.isDue(prefs)) return;
+  if(self.Notification && Notification.permission !== 'granted') return;
+  // the app is open and visible -> it shows the in-app card instead
+  const wins = await self.clients.matchAll({type:'window', includeUncontrolled:true});
+  if(wins.some(w => w.visibilityState === 'visible')) return;
+  const st = await idbGet('state_v1');
+  const m = ManhwaRec.pickRecommendation((st && st.manhwa) || [], prefs.lastId, Math.random, st && st.history);
+  if(!m) return;
+  const n = ManhwaRec.buildNotification(m);
+  try{ await self.registration.showNotification(n.title, n.options); }
+  catch(_){ delete n.options.image; await self.registration.showNotification(n.title, n.options); }
+  await idbSet('rec_prefs', Object.assign({}, prefs, {lastAt: Date.now(), lastId: m.id}));
+}
+self.addEventListener('periodicsync', e=>{
+  if(e.tag === 'manhwa-daily-rec') e.waitUntil(sendRecommendation());
+});
+// she answers back when you say "later"
+async function sendLaterReply(){
+  await self.registration.showNotification(ManhwaRec.randomLaterReply(), {
+    icon: 'icons/icon-192.png', badge: 'icons/favicon.png', tag: 'manhwa-reply', renotify: true
+  });
+}
+// "อ่านเลย" / tapping the notification: bring the user INTO the app, which then shows the recommendation card
+// (like an iOS notification). The reading day is counted when they tap "อ่านเลย" on that card.
+async function openAppWithCard(d){
+  const wins = await self.clients.matchAll({type:'window', includeUncontrolled:true});
+  if(wins.length){
+    const w = wins.find(c => c.visibilityState === 'visible') || wins[0];
+    try{ await w.focus(); }catch(_){}
+    w.postMessage({type:'show-rec', id: d.id, greeting: d.greeting || ''});
+    return;
+  }
+  const q = '?rec=' + encodeURIComponent(d.id || '') + (d.greeting ? '&g=' + encodeURIComponent(d.greeting) : '');
+  await self.clients.openWindow('./' + q);
+}
+self.addEventListener('notificationclick', e=>{
+  e.notification.close();
+  if(e.action === 'later'){ e.waitUntil(sendLaterReply()); return; }
+  if(e.notification.tag === 'manhwa-reply'){ e.waitUntil(self.clients.openWindow('./')); return; }   // her reply: just open the app
+  const d = e.notification.data || {};
+  e.waitUntil(d.id ? openAppWithCard(d) : self.clients.openWindow('./'));
 });

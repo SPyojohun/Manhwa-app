@@ -65,6 +65,17 @@
         <span class="count" id="manhwaCount">0 เรื่อง</span>
       </div>
     </div>
+    <div class="lib-bar" id="libBar" hidden>
+      <button class="streak-chip" id="streakChip" aria-label="สตรีคการอ่าน">
+        <svg viewBox="0 0 24 24" class="fire-mini"><path d="M12 2.5c.6 3.2-1.2 4.8-2.8 6.9C7.6 11.5 6.5 13.2 6.5 15.4a5.5 5.5 0 0 0 11 0c0-2.1-.9-3.6-2.1-4.9-.3 1.6-1 2.6-2.2 3.1.6-3.4-.1-8.1-1.2-11.1z" fill="currentColor"/></svg>
+        <span id="streakText">0 วัน</span>
+      </button>
+      <button class="surprise-btn" id="btnSurprise">
+        <svg viewBox="0 0 24 24" class="ic"><rect x="4" y="4" width="16" height="16" rx="4" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="9" cy="9" r="1.4" fill="currentColor"/><circle cx="15" cy="15" r="1.4" fill="currentColor"/><circle cx="15" cy="9" r="1.4" fill="currentColor"/><circle cx="9" cy="15" r="1.4" fill="currentColor"/></svg>
+        สุ่มให้หน่อย
+      </button>
+    </div>
+    <div class="status-filter" id="statusFilter" hidden></div>
     <section class="today" id="todaySection" hidden>
       <div class="today-head">
         <h3><span class="kr-mini">오늘</span> ลิสต์วันนี้</h3>
@@ -167,6 +178,19 @@
         <span class="more-ic"><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg></span>
         <div><b>รับจาก URL (Receive from URL)</b><small>วางลิงก์แชร์ที่เพื่อนส่งมา เพื่อดูตัวอย่างก่อนรับ</small></div>
       </button>
+      <button class="more-item" data-action="streak">
+        <span class="more-ic"><svg viewBox="0 0 24 24"><path d="M12 2.5c.6 3.2-1.2 4.8-2.8 6.9C7.6 11.5 6.5 13.2 6.5 15.4a5.5 5.5 0 0 0 11 0c0-2.1-.9-3.6-2.1-4.9-.3 1.6-1 2.6-2.2 3.1.6-3.4-.1-8.1-1.2-11.1z" fill="currentColor"/></svg></span>
+        <div><b>สตรีคการอ่าน &amp; เกียรติบัตร</b><small>อ่านต่อเนื่องครบ 25 วัน รับเกียรติบัตรจากแฟนสาว</small></div>
+      </button>
+      <button class="more-item" data-action="rec-toggle" id="recToggleItem" role="switch" aria-checked="false">
+        <span class="more-ic"><svg viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15L6 17zM10 21h4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></span>
+        <div><b>แจ้งเตือนมังฮวาแนะนำ</b><small id="recToggleState">ปิดอยู่ — แตะเพื่อเปิด</small></div>
+        <span class="rec-track" id="recToggleTrack" aria-hidden="true"><i></i></span>
+      </button>
+      <button class="more-item" data-action="recommend">
+        <span class="more-ic"><svg viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15L6 17zM10 21h4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></span>
+        <div><b>ตั้งค่า / ดูตัวอย่างแจ้งเตือน</b><small>ข้อความทักทายน่ารักๆ + เรื่องแนะนำ ทุก 4 ชั่วโมง</small></div>
+      </button>
       <button class="more-item" data-action="update">
         <span class="more-ic"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 4v5h-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></span>
         <div><b>ตรวจสอบอัปเดต / รีเฟรชแอป</b><small id="appVersion">เวอร์ชัน -</small></div>
@@ -236,6 +260,7 @@
 <input type="file" id="importFile" accept="application/json" hidden />
 
 <script src="qr.js"></script>
+<script src="recommend.js"></script>
 <script src="script.js"></script>
 </body>
 </html>
