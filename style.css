@@ -1024,7 +1024,7 @@ body.selecting .lib-bar{display:none;}
   display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;
 }
 .mc-main{display:flex;flex-direction:column;gap:8px;margin:14px 0 2px;}
-.mc-main .btn-primary,.mc-main .btn-ghost{width:100%;justify-content:center;}
+.mc-main .btn-primary{width:100%;justify-content:center;}
 .mc-sec{margin-top:14px;}
 .mc-label{display:block;font-size:12.5px;font-weight:600;color:var(--ink-soft);margin-bottom:6px;}
 .mc .ep-stepper{margin:2px 0 4px;gap:10px;}

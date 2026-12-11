@@ -500,7 +500,6 @@ function showManhwaCard(id){
           <svg viewBox="0 0 24 24" class="ic"><path d="M14 5h5v5M19 5L10 14M5 19h7" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
           เปิด
         </button>
-        <button class="btn-ghost mc-next" data-mc="next" hidden></button>
       </div>
       <div class="mc-sec">
         <label class="mc-label" for="mcEp">ตอนที่อ่านล่าสุด</label>
@@ -526,25 +525,20 @@ function showManhwaCard(id){
     </div>`;
   document.body.appendChild(el);
 
-  const q = s => el.querySelector(s), sheet = q('.mc'), input = q('#mcEp'), saved = q('#mcSaved'), next = q('.mc-next');
+  const q = s => el.querySelector(s), sheet = q('.mc'), input = q('#mcEp'), saved = q('#mcSaved');
   const epVal = ()=> input.value === '' ? null : parseInt(input.value, 10);
   let flashT, typeT;
   const flash = ()=>{
     saved.textContent = 'บันทึกแล้ว ✓'; saved.classList.add('ok');
     clearTimeout(flashT); flashT = setTimeout(()=>{ saved.textContent = 'บันทึกอัตโนมัติ'; saved.classList.remove('ok'); }, 1400);
   };
-  const syncNext = ()=>{                                // "อ่านต่อ ตอน N+1" only makes sense once an episode is set
-    const ok = Number.isInteger(m.ep) && m.ep < EP_MAX;
-    next.hidden = !ok;
-    if(ok) next.textContent = 'อ่านต่อ ตอนที่ ' + (m.ep + 1);
-  };
   const syncPin = ()=>{
     const b = q('#mcPin');
     b.classList.toggle('on', !!m.pinned);
     b.innerHTML = PIN_SVG + (m.pinned ? 'เลิกปักหมุด' : 'ปักหมุด');
   };
-  const commitEp = v =>{ setEpisode(m, v); patchEpLabel(m); mcDirty = true; syncNext(); flash(); };
-  syncNext(); syncPin();
+  const commitEp = v =>{ setEpisode(m, v); patchEpLabel(m); mcDirty = true; flash(); };
+  syncPin();
 
   input.addEventListener('input', ()=>{
     input.value = input.value.replace(/\D/g, '').slice(0, 4);
@@ -567,9 +561,6 @@ function showManhwaCard(id){
     switch(b.dataset.mc){
       case 'close': closeManhwaCard(); break;
       case 'open': openManhwa(id); closeManhwaCard(); break;
-      case 'next':
-        if(Number.isInteger(m.ep) && m.ep < EP_MAX){ setEpisode(m, m.ep + 1); patchEpLabel(m); mcDirty = true; }
-        openManhwa(id); closeManhwaCard(); break;
       case 'minus': { Sound.click(); const v = epVal(); if(v === null) break; input.value = String(Math.max(0, v - 1)); clearTimeout(typeT); commitEp(epVal()); break; }
       case 'plus':  { Sound.click(); const v = epVal(); input.value = String(Math.min(EP_MAX, (v === null ? 0 : v) + 1)); clearTimeout(typeT); commitEp(epVal()); break; }
       case 'clear': Sound.click(); clearTimeout(typeT); input.value = ''; commitEp(null); break;
@@ -1891,7 +1882,7 @@ function openReceiveModal(){
 }
 
 /* -------------------- PWA service worker -------------------- */
-const APP_VERSION = '7';   // keep in step with CACHE in sw.js (manhwa-v7)
+const APP_VERSION = '7.1';   // keep in step with CACHE in sw.js (manhwa-v7.1)
 $('#appVersion').textContent = 'เวอร์ชัน ' + APP_VERSION + ' · แตะเพื่อดึงเวอร์ชันล่าสุด';
 
 if('serviceWorker' in navigator){
@@ -2033,7 +2024,7 @@ function showRecCard(m, greeting, opts){
     <div class="rec-label">${opts.surprise ? '<span class="kr-mini">랜덤</span> สุ่มมาให้เธอแล้วน้า' : `<span class="kr-mini">추천</span> ${ManhwaRec.RECOMMEND_LABEL}`}</div>
     <div class="rec-cover" data-rec="detail" role="button" tabindex="0" aria-label="ดูรายละเอียด">${m.img ? `<img src="${m.img}" alt="">` : placeholderImg()}</div>
     <div class="rec-title" data-rec="detail" role="button" tabindex="0">“${escapeHTML(m.title)}”</div>
-    <div class="rec-tip">แตะรูปปกเพื่อดูการ์ด / แก้ตอนได้น้า</div>
+    <div class="rec-tip">กด "อ่านเลย" หรือแตะรูปปก เพื่อเปิดการ์ดก่อนน้า</div>
     <div class="rec-actions">
       ${opts.surprise ? '<button class="btn-ghost sm" data-rec="reroll">สุ่มใหม่</button>' : '<button class="btn-ghost sm" data-rec="later">ไว้ก่อนน้า</button>'}
       <button class="btn-primary sm" data-rec="open">อ่านเลย</button>
@@ -2047,8 +2038,7 @@ function showRecCard(m, greeting, opts){
       const n = ManhwaRec.pickSurprise(state.manhwa, m.id, Math.random, state.history);
       if(n){ showRecCard(n, ManhwaRec.randomGreeting(), opts); return; }
     }
-    if(act === 'open') openManhwa(m.id);
-    if(act === 'detail') showManhwaCard(m.id);                // the floating card; this card closes below
+    if(act === 'open' || act === 'detail') showManhwaCard(m.id);   // "อ่านเลย" never jumps to the link: the floating card comes first (its "เปิด" opens it); this window closes below
     if(act === 'later'){ toast(ManhwaRec.randomLaterReply()); Sound.soft(); }   // she answers back
     if(act !== 'reroll') hideRecCard();
   });
