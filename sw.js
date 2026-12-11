@@ -1,7 +1,7 @@
 /* Manhwa Library — Service Worker (offline shell)
    Strategy: NETWORK-FIRST for the app's own files (so a new deploy shows up right away),
    falling back to the cache only when offline. Bump CACHE when you want old caches purged. */
-const CACHE = 'manhwa-v7.1.1';  // v7.1.1: the episode editor no longer pops the keyboard up by itself on touch screens
+const CACHE = 'manhwa-v7.2';  // v7.2: undo for deletes, backup reminder, weekly stats + goal, evening reminder
 importScripts('recommend.js');
 const ASSETS = [
   './',
@@ -103,14 +103,40 @@ async function sendRecommendation(){
   catch(_){ delete n.options.image; await self.registration.showNotification(n.title, n.options); }
   await idbSet('rec_prefs', Object.assign({}, prefs, {lastAt: Date.now(), lastId: m.id}));
 }
+// "you have not read today" reminder at the time the user chose.
+// Periodic Sync cannot wake the app at an exact time (the browser picks the moment, often hours apart), so this checks
+// "is it past the chosen time and still unread?" every time the worker is woken, and never sends more than once a day.
+async function sendEvening(){
+  const prefs = (await idbGet('evening_prefs')) || {};
+  const streak = await idbGet('streak_v1');
+  const now = Date.now();
+  if(!ManhwaRec.eveningDue(prefs, streak, now)) return;
+  if(self.Notification && Notification.permission !== 'granted') return;
+  const wins = await self.clients.matchAll({type:'window', includeUncontrolled:true});
+  if(wins.some(w => w.visibilityState === 'visible')) return;          // the app is open: it shows its own reminder
+  const n = ManhwaRec.buildEveningNotification(ManhwaRec.streakStatus(streak, now).count);
+  await self.registration.showNotification(n.title, n.options);
+  await idbSet('evening_prefs', Object.assign({}, prefs, {lastDay: ManhwaRec.dayIndex(now)}));
+}
 self.addEventListener('periodicsync', e=>{
-  if(e.tag === 'manhwa-daily-rec') e.waitUntil(sendRecommendation());
+  if(e.tag === 'manhwa-daily-rec') e.waitUntil(Promise.all([sendRecommendation(), sendEvening()]));   // either wake-up checks both
+  if(e.tag === 'manhwa-evening') e.waitUntil(sendEvening());
 });
 // she answers back when you say "later"
 async function sendLaterReply(){
   await self.registration.showNotification(ManhwaRec.randomLaterReply(), {
     icon: 'icons/icon-192.png', badge: 'icons/favicon.png', tag: 'manhwa-reply', renotify: true
   });
+}
+// tapping the evening reminder: just bring the app forward (it opens on the home page)
+async function openApp(){
+  const wins = await self.clients.matchAll({type:'window', includeUncontrolled:true});
+  if(wins.length){
+    const w = wins.find(c => c.visibilityState === 'visible') || wins[0];
+    try{ await w.focus(); }catch(_){}
+    return;
+  }
+  await self.clients.openWindow('./');
 }
 // "อ่านเลย" / tapping the notification: bring the user INTO the app, which then shows the recommendation card
 // (like an iOS notification). The reading day is counted when they tap "อ่านเลย" on that card.
@@ -128,6 +154,7 @@ async function openAppWithCard(d){
 self.addEventListener('notificationclick', e=>{
   e.notification.close();
   if(e.action === 'later'){ e.waitUntil(sendLaterReply()); return; }
+  if(e.notification.tag === 'manhwa-evening'){ e.waitUntil(openApp()); return; }
   if(e.notification.tag === 'manhwa-reply'){ e.waitUntil(self.clients.openWindow('./')); return; }   // her reply: just open the app
   const d = e.notification.data || {};
   e.waitUntil(d.id ? openAppWithCard(d) : self.clients.openWindow('./'));

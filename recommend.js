@@ -75,6 +75,18 @@
     'กู้คืนสำเร็จ! คราวหน้าห้ามหายไปเงียบๆ อีกน้า 😤💞'
   ];
 
+  // "you have not read today" reminder in the evening
+  const EVENING_MESSAGES = [
+    'ทุ่มกว่าแล้วนะ วันนี้เธอยังไม่ได้อ่านกับฉันเลย 🥺',
+    'อย่าลืมสตรีคน้า เปิดอ่านสักตอนก่อนนอนก็ยังทันนะ 🌙',
+    'คิดถึงจัง... มาอ่านด้วยกันหน่อยมั้ย 💕',
+    'ใกล้เที่ยงคืนแล้วน้า รีบมาเก็บสตรีคเร็ว 🔥',
+    'วันนี้ฉันเหงาจัง ยังไม่มีใครอ่านด้วยเลย 🥺 มาหาหน่อยสิ',
+    'ฮึ่ม ยังไม่เปิดอ่านเลยนะวันนี้ 😤 แค่ตอนเดียวก็ยังดี'
+  ];
+  const WEEKLY_GOAL_DEFAULT = 5;     // days of reading per week
+  const READLOG_KEEP_DAYS = 120;
+
   // streak restore rules
   const RESTORES_PER_MONTH = 4;     // restores you can use per calendar month (local time)
   const RESTORE_WINDOW_DAYS = 2;    // 48 h, counted from the moment the first missed day ended (00:00)
@@ -305,6 +317,72 @@
     return cells;
   }
 
+
+  // ---- reading log (for the weekly stats): { [dayIndex]: { n: opens, c: { [manhwaId]: opens } } } ----
+  function addReadLog(log, id, now){
+    log = log || {};
+    now = now || Date.now();
+    const d = dayIndex(now), e = log[d] || (log[d] = {n: 0, c: {}});
+    e.n += 1; e.c[id] = (e.c[id] || 0) + 1;
+    const min = d - READLOG_KEEP_DAYS;
+    for(const k of Object.keys(log)) if(+k <= min) delete log[k];
+    return log;
+  }
+  // first run: build the log from the history list that already exists
+  function seedReadLog(history){
+    const log = {};
+    (history || []).slice().reverse().forEach(h => addReadLog(log, h.manhwaId, h.openedAt));
+    return log;
+  }
+  function weekStart(idx){ return idx - new Date(dayStart(idx)).getDay(); }     // the Sunday that starts this week
+  function weekSummary(log, start){
+    const days = [], count = {};
+    let opens = 0, daysRead = 0;
+    for(let i = 0; i < 7; i++){
+      const d = start + i, e = log[d];
+      days.push({day: d, n: e ? e.n : 0});
+      if(e && e.n > 0){
+        daysRead++; opens += e.n;
+        for(const id of Object.keys(e.c)) count[id] = (count[id] || 0) + e.c[id];
+      }
+    }
+    const top = Object.keys(count).map(id => ({id, n: count[id]})).sort((a, b) => b.n - a.n);
+    return {days, daysRead, opens, distinct: top.length, top};
+  }
+  // this week (Sunday first) against last week
+  function weekStats(log, now){
+    log = log || {};
+    const today = dayIndex(now || Date.now()), ws = weekStart(today);
+    const cur = weekSummary(log, ws), prev = weekSummary(log, ws - 7);
+    return Object.assign(cur, {today, start: ws, prev: {daysRead: prev.daysRead, opens: prev.opens}});
+  }
+
+  // ---- evening reminder ----
+  // prefs: {enabled, hour, minute, lastDay}.  Due from the chosen time until the day ends, once per day, only while today is unread.
+  function eveningDue(prefs, streakPrev, now){
+    if(!prefs || !prefs.enabled) return false;
+    now = now || Date.now();
+    const d = new Date(now), today = dayIndex(now);
+    const at = (prefs.hour == null ? 20 : prefs.hour) * 60 + (prefs.minute || 0);
+    if(d.getHours() * 60 + d.getMinutes() < at) return false;
+    if(prefs.lastDay === today) return false;
+    return normStreak(streakPrev).lastDay !== today;
+  }
+  function randomEveningMessage(rnd){
+    return EVENING_MESSAGES[Math.floor((rnd || Math.random)() * EVENING_MESSAGES.length)];
+  }
+  function eveningBody(count){
+    return count > 0 ? 'สตรีค ' + count + ' วันของเธอกำลังจะขาดตอนเที่ยงคืนน้า 🔥' : 'เปิดอ่านสักเรื่องเพื่อเริ่มสตรีคใหม่กันนะ 💕';
+  }
+  function buildEveningNotification(count, rnd){
+    const title = randomEveningMessage(rnd);
+    return {title, options: {
+      body: eveningBody(count),
+      icon: 'icons/icon-192.png', badge: 'icons/favicon.png',
+      tag: 'manhwa-evening', renotify: true, data: {kind: 'evening'}
+    }};
+  }
+
   function randomRestoreMessage(rnd){
     return RESTORE_MESSAGES[Math.floor((rnd || Math.random)() * RESTORE_MESSAGES.length)];
   }
@@ -348,6 +426,8 @@
     randomGreeting, randomLaterReply, randomRestoreMessage, openedMap, scoreManhwa, pickRecommendation, pickSurprise,
     dayIndex, dayStart, monthKey, normStreak, advanceStreak, currentStreak,
     getRepair, restoreInfo, streakStatus, restoreStreak, calendarDays,
+    EVENING_MESSAGES, WEEKLY_GOAL_DEFAULT, addReadLog, seedReadLog, weekStart, weekStats,
+    eveningDue, randomEveningMessage, eveningBody, buildEveningNotification,
     inQuietHours, isDue, buildNotification
   };
 })(typeof self !== 'undefined' ? self : window);

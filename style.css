@@ -1170,3 +1170,56 @@ body.selecting .lib-bar{display:none;}
 @media(max-height:560px){.rec-win .rec-cover{width:96px;}}
 @media(prefers-reduced-motion:reduce){.rec-win .rec-card{animation:none;}}
 .rec-win .rec-greet{padding:0 36px;}
+
+/* ===========================================================
+   v7.2 — undo bar, banners, weekly stats, evening reminder
+=========================================================== */
+/* undo bar */
+.undo-bar{
+  position:fixed;left:50%;bottom:calc(var(--nav-h) + 16px);transform:translateX(-50%);z-index:205;
+  display:flex;align-items:center;gap:14px;max-width:calc(100vw - 32px);
+  background:var(--ink);color:#fff;padding:8px 8px 8px 18px;border-radius:99px;
+  font-size:13px;box-shadow:0 8px 20px rgba(0,0,0,.25);animation:toastIn .3s ease;
+}
+.undo-bar[hidden]{display:none;}
+.undo-bar button{
+  flex:none;border:0;border-radius:99px;padding:7px 16px;font-size:13px;font-weight:700;cursor:pointer;
+  background:linear-gradient(135deg,var(--pink-400),var(--pink-500));color:#fff;
+}
+.undo-bar button:active{transform:scale(.95);}
+
+/* banners (restore / evening / backup reminders) */
+.rec-card.banner-card .rec-note{margin:6px 6px 12px;}
+
+/* evening reminder settings */
+.ev-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 4px;border-bottom:1px solid var(--pink-100);font-size:14px;font-weight:600;color:var(--ink);}
+.ev-row input[type="time"]{font:inherit;font-size:16px;padding:8px 10px;border:1.5px solid var(--border);border-radius:12px;background:#fff;color:var(--ink);}
+.ev-row input[type="checkbox"]{width:22px;height:22px;accent-color:var(--pink-500);}
+.ev-note{text-align:center;margin-top:10px;}
+
+/* weekly stats */
+.wk-hero{text-align:center;margin-top:6px;}
+.wk-days b{font-size:42px;font-weight:800;color:var(--pink-700);line-height:1;}
+.wk-days small{font-size:15px;color:var(--ink-soft);margin-left:4px;}
+.wk-chart{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;height:130px;margin-top:8px;align-items:end;}
+.wk-col{display:flex;flex-direction:column;align-items:center;height:100%;min-width:0;}
+.wk-n{font-size:11px;font-weight:700;color:var(--pink-700);height:14px;}
+.wk-bar{flex:1;width:100%;display:flex;align-items:flex-end;background:var(--pink-50);border-radius:10px;overflow:hidden;}
+.wk-bar i{display:block;width:100%;border-radius:10px;background:linear-gradient(180deg,var(--pink-400),var(--pink-500));}
+.wk-col b{font-size:10.5px;font-weight:600;color:var(--ink-soft);margin-top:4px;}
+.wk-col.now b{color:var(--pink-700);}
+.wk-col.now .wk-bar{box-shadow:0 0 0 2px var(--pink-400);}
+.wk-col.future{opacity:.4;}
+.wk-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0 6px;}
+.wk-cards div{background:#fff;border:1.5px solid var(--pink-100);border-radius:14px;padding:10px 4px;text-align:center;}
+.wk-cards b{display:block;font-size:20px;color:var(--pink-700);}
+.wk-cards small{font-size:11px;color:var(--ink-soft);}
+.wk-top{display:flex;flex-direction:column;gap:6px;}
+.wk-goals{display:flex;gap:6px;justify-content:center;margin:6px 0;}
+.wk-goal{
+  width:38px;height:38px;border-radius:12px;border:1.5px solid var(--border);background:#fff;
+  font-size:15px;font-weight:700;color:var(--ink-soft);cursor:pointer;
+}
+.wk-goal.on{background:linear-gradient(135deg,var(--pink-400),var(--pink-500));color:#fff;border-color:transparent;}
+.wk-goal:active{transform:scale(.94);}
+@media(prefers-reduced-motion:reduce){.undo-bar{animation:none;}}

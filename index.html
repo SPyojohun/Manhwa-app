@@ -168,7 +168,7 @@
       </button>
       <button class="more-item" data-action="export">
         <span class="more-ic"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg></span>
-        <div><b>สำรองข้อมูล (Export JSON)</b><small>ดาวน์โหลดไฟล์ backup</small></div>
+        <div><b>สำรองข้อมูล (Export JSON)</b><small id="backupInfo">ดาวน์โหลดไฟล์ backup</small></div>
       </button>
       <button class="more-item" data-action="import">
         <span class="more-ic"><svg viewBox="0 0 24 24"><path d="M12 21V9m0 0l-4 4m4-4l4 4M4 5h16" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg></span>
@@ -181,6 +181,14 @@
       <button class="more-item" data-action="streak">
         <span class="more-ic"><svg viewBox="0 0 24 24"><path d="M12 2.5c.6 3.2-1.2 4.8-2.8 6.9C7.6 11.5 6.5 13.2 6.5 15.4a5.5 5.5 0 0 0 11 0c0-2.1-.9-3.6-2.1-4.9-.3 1.6-1 2.6-2.2 3.1.6-3.4-.1-8.1-1.2-11.1z" fill="currentColor"/></svg></span>
         <div><b>สตรีคการอ่าน &amp; เกียรติบัตร</b><small>อ่านต่อเนื่องครบ 25 วัน รับเกียรติบัตรจากแฟนสาว</small></div>
+      </button>
+      <button class="more-item" data-action="stats">
+        <span class="more-ic"><svg viewBox="0 0 24 24"><path d="M5 20V11M12 20V5M19 20v-7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" fill="none"/></svg></span>
+        <div><b>สถิติการอ่าน &amp; เป้าหมาย</b><small>สรุปรายสัปดาห์ เรื่องที่เปิดบ่อย ตั้งเป้าหมายกี่วัน</small></div>
+      </button>
+      <button class="more-item" data-action="evening">
+        <span class="more-ic"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/></svg></span>
+        <div><b>เตือนตอนเย็น</b><small id="eveningState">ปิดอยู่ — แตะเพื่อตั้งเวลา</small></div>
       </button>
       <button class="more-item" data-action="rec-toggle" id="recToggleItem" role="switch" aria-checked="false">
         <span class="more-ic"><svg viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15L6 17zM10 21h4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></span>
