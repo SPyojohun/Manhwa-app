@@ -1,7 +1,7 @@
 /* Manhwa Library — Service Worker (offline shell)
    Strategy: NETWORK-FIRST for the app's own files (so a new deploy shows up right away),
    falling back to the cache only when offline. Bump CACHE when you want old caches purged. */
-const CACHE = 'manhwa-v7.1';  // v7.1: notification / recommendation always show the card first, N+1 button removed
+const CACHE = 'manhwa-v7.1.1';  // v7.1.1: the episode editor no longer pops the keyboard up by itself on touch screens
 importScripts('recommend.js');
 const ASSETS = [
   './',

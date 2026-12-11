@@ -441,7 +441,10 @@ function openEpisodeModal(id){
   };
   $('#ep_save').addEventListener('click', save);
   input.addEventListener('keydown', e=>{ if(e.key === 'Enter'){ e.preventDefault(); save(); } });
-  setTimeout(()=>{ input.focus(); input.select(); }, 50);
+  // Touch screens: nothing is focused by itself (that would pop the keyboard up). The keyboard shows only after the number is tapped,
+  // and the tap selects it so typing replaces it. A mouse / keyboard device keeps the quick auto-focus.
+  input.addEventListener('focus', ()=> setTimeout(()=> input.select(), 0));
+  if(matchMedia('(pointer:fine)').matches) setTimeout(()=> input.focus(), 50);
 }
 
 
@@ -545,6 +548,7 @@ function showManhwaCard(id){
     clearTimeout(typeT);
     typeT = setTimeout(()=>{ if(input.value !== '') commitEp(epVal()); }, 450);   // save while typing (an empty box is only cleared on leave)
   });
+  input.addEventListener('focus', ()=> setTimeout(()=> input.select(), 0));
   input.addEventListener('change', ()=>{ clearTimeout(typeT); commitEp(epVal()); });
   input.addEventListener('keydown', e=>{ if(e.key === 'Enter'){ e.preventDefault(); input.blur(); } });
 
@@ -1882,7 +1886,7 @@ function openReceiveModal(){
 }
 
 /* -------------------- PWA service worker -------------------- */
-const APP_VERSION = '7.1';   // keep in step with CACHE in sw.js (manhwa-v7.1)
+const APP_VERSION = '7.1.1';   // keep in step with CACHE in sw.js (manhwa-v7.1.1)
 $('#appVersion').textContent = 'เวอร์ชัน ' + APP_VERSION + ' · แตะเพื่อดึงเวอร์ชันล่าสุด';
 
 if('serviceWorker' in navigator){
