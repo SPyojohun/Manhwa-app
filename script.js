@@ -35,16 +35,24 @@ const DB_NAME = 'manhwa_library';
 const DB_VER = 1;
 const STORE = 'kv';
 
+let dbPromise = null;                    // one connection, opened once and reused
 function openDB(){
-  return new Promise((res, rej)=>{
+  if(dbPromise) return dbPromise;
+  dbPromise = new Promise((res, rej)=>{
     const req = indexedDB.open(DB_NAME, DB_VER);
     req.onupgradeneeded = ()=>{
       const db = req.result;
       if(!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
     };
-    req.onsuccess = ()=>res(req.result);
-    req.onerror = ()=>rej(req.error);
+    req.onsuccess = ()=>{
+      const db = req.result;
+      db.onversionchange = ()=>{ db.close(); dbPromise = null; };   // let another tab / the service worker upgrade
+      db.onclose = ()=>{ dbPromise = null; };
+      res(db);
+    };
+    req.onerror = ()=>{ dbPromise = null; rej(req.error); };
   });
+  return dbPromise;
 }
 async function dbGet(key){
   const db = await openDB();
@@ -76,11 +84,19 @@ async function loadState(){
   const d = await dbGet(STATE_KEY);
   if(d) state = {...state, ...d};
 }
-let saveTimer;
+let saveTimer, savePending = false;
 async function saveState(){
+  savePending = true;
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(()=> dbSet(STATE_KEY, state), 120);
+  saveTimer = setTimeout(flushState, 120);
 }
+function flushState(){                   // also called when the app is hidden / closed, so a quick edit is never lost
+  if(!savePending) return Promise.resolve();
+  clearTimeout(saveTimer); savePending = false;
+  return dbSet(STATE_KEY, state).catch(()=>{});
+}
+document.addEventListener('visibilitychange', ()=>{ if(document.hidden) flushState(); });
+window.addEventListener('pagehide', flushState);
 
 const uid = ()=> Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 
@@ -104,7 +120,7 @@ function showPage(name){
   if(name==='manhwa') renderManhwa();
   if(name==='collections') renderCollections();
   if(name==='heroine') renderHeroines();
-  if(name==='search') $('#searchInput').focus();
+  if(name==='search'){ renderSearch(); $('#searchInput').focus(); }
 }
 $$('.nav-btn').forEach(b => b.addEventListener('click', ()=> showPage(b.dataset.target)));
 
@@ -171,7 +187,7 @@ function renderPinned(){
   $('#pinnedRow').hidden = pins.length === 0;
   $('#pinnedRow').innerHTML = pins.map(m => `
     <div class="pin-item">
-      <button class="today-card" data-id="${m.id}" aria-label="เปิด ${escapeHTML(m.title)}">
+      <button class="today-card" data-id="${m.id}" aria-label="ดูรายละเอียด ${escapeHTML(m.title)}">
         <div class="today-img">${m.img ? `<img src="${m.img}" alt="" loading="lazy">` : placeholderImg()}</div>
         <span>${escapeHTML(m.title)}</span>
       </button>
@@ -180,7 +196,7 @@ function renderPinned(){
   sec.hidden = false;
 }
 $('#pinnedRow').addEventListener('click', e=>{
-  const c = e.target.closest('.today-card'); if(c) openManhwa(c.dataset.id);
+  const c = e.target.closest('.today-card'); if(c) showManhwaCard(c.dataset.id);
 });
 // one delegated handler: works in the grid, search results and the collection viewer
 document.addEventListener('click', e=>{
@@ -308,14 +324,14 @@ function renderToday(){
   if(list.length < TODAY_SIZE){ sec.hidden = true; $('#todayRow').innerHTML = ''; return; }
   $('#todayDate').textContent = new Date().toLocaleDateString('th-TH', {weekday:'long', day:'numeric', month:'long'});
   $('#todayRow').innerHTML = list.map(m => `
-    <button class="today-card" data-id="${m.id}" aria-label="เปิด ${escapeHTML(m.title)}">
+    <button class="today-card" data-id="${m.id}" aria-label="ดูรายละเอียด ${escapeHTML(m.title)}">
       <div class="today-img">${m.img ? `<img src="${m.img}" alt="" loading="lazy">` : placeholderImg()}</div>
       <span>${escapeHTML(m.title)}</span>
     </button>`).join('');
   sec.hidden = false;
 }
 $('#todayRow').addEventListener('click', e=>{
-  const c = e.target.closest('.today-card'); if(c) openManhwa(c.dataset.id);
+  const c = e.target.closest('.today-card'); if(c) showManhwaCard(c.dataset.id);
 });
 // pick up a new day if the app was left open overnight
 document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) renderToday(); });
@@ -417,16 +433,174 @@ function openEpisodeModal(id){
   const save = ()=>{
     const v = cur();
     if(v !== null && !(Number.isInteger(v) && v >= 0 && v <= EP_MAX)){ toast('กรุณาใส่เลข 0–' + EP_MAX); return; }
-    if(v === null) delete m.ep; else m.ep = v;
-    saveState();
+    setEpisode(m, v);
     closeModal();
-    renderManhwa();
+    refreshViews();
     toast(v === null ? 'ลบป้ายตอนที่แล้ว' : 'บันทึกตอนที่ ' + v);
     Sound.pop();
   };
   $('#ep_save').addEventListener('click', save);
   input.addEventListener('keydown', e=>{ if(e.key === 'Enter'){ e.preventDefault(); save(); } });
   setTimeout(()=>{ input.focus(); input.select(); }, 50);
+}
+
+
+/* -------------------- Floating manhwa card -------------------- */
+// Tapping a manhwa in Pinned / Today's list / search results / a recommendation shows this card
+// (cover, name, open, episode editor, status, edit) instead of opening the link straight away.
+function setEpisode(m, v){                    // v = integer 0..EP_MAX, or null to remove the label
+  if(v === null) delete m.ep; else m.ep = v;
+  saveState();
+}
+function patchEpLabel(m){                     // cheap live update of the "ตอนที่ N" label on every visible card
+  document.querySelectorAll(`.card[data-id="${m.id}"]`).forEach(card=>{
+    let el = card.querySelector('.card-ep');
+    if(!Number.isInteger(m.ep)){ if(el) el.remove(); return; }
+    if(!el){
+      const title = card.querySelector('.card-title'); if(!title) return;
+      el = document.createElement('div'); el.className = 'card-ep'; title.after(el);
+    }
+    el.textContent = 'ตอนที่ ' + m.ep;
+  });
+}
+function refreshViews(){                      // a manhwa changed outside its own page: redraw what shows it
+  renderManhwa();
+  if($('#searchInput').value.trim()) renderSearch();
+}
+
+let mcKeyHandler = null, mcDirty = false;
+function closeManhwaCard(){
+  const el = $('#manhwaCard');
+  if(!el || el.classList.contains('out')) return;
+  if(mcKeyHandler){ document.removeEventListener('keydown', mcKeyHandler); mcKeyHandler = null; }
+  el.classList.add('out');
+  setTimeout(()=> el.remove(), 180);
+  if(mcDirty){ mcDirty = false; refreshViews(); }       // status changes etc. are drawn once, when the card closes
+}
+function showManhwaCard(id){
+  const m = state.manhwa.find(x => x.id === id);
+  if(!m){ toast('ไม่พบมังฮวาเรื่องนี้ในคลังแล้ว'); return; }
+  const old = $('#manhwaCard'); if(old) old.remove();
+  if(mcKeyHandler){ document.removeEventListener('keydown', mcKeyHandler); mcKeyHandler = null; }
+  mcDirty = false;
+
+  const el = document.createElement('div');
+  el.className = 'mc-backdrop'; el.id = 'manhwaCard';
+  el.innerHTML = `
+    <div class="mc" role="dialog" aria-modal="true" aria-label="${escapeHTML(m.title)}" tabindex="-1">
+      <div class="mc-grab" aria-hidden="true"></div>
+      <button class="rec-x" data-mc="close" aria-label="ปิด">
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
+      </button>
+      <div class="mc-cover">${m.img ? `<img src="${m.img}" alt="">` : placeholderImg()}</div>
+      <h3 class="mc-title">${escapeHTML(m.title)}</h3>
+      ${m.desc ? `<p class="mc-desc">${escapeHTML(m.desc)}</p>` : ''}
+      <div class="mc-main">
+        <button class="btn-primary" data-mc="open">
+          <svg viewBox="0 0 24 24" class="ic"><path d="M14 5h5v5M19 5L10 14M5 19h7" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
+          เปิด
+        </button>
+        <button class="btn-ghost mc-next" data-mc="next" hidden></button>
+      </div>
+      <div class="mc-sec">
+        <label class="mc-label" for="mcEp">ตอนที่อ่านล่าสุด</label>
+        <div class="ep-stepper">
+          <button type="button" data-mc="minus" aria-label="ลดหนึ่งตอน">−</button>
+          <input type="text" id="mcEp" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off"
+                 value="${Number.isInteger(m.ep) ? m.ep : ''}" placeholder="—" aria-label="หมายเลขตอน">
+          <button type="button" data-mc="plus" aria-label="เพิ่มหนึ่งตอน">+</button>
+        </div>
+        <div class="mc-ep-foot"><span class="mc-saved" id="mcSaved">บันทึกอัตโนมัติ</span><button type="button" class="mc-link" data-mc="clear">ล้างเลขตอน</button></div>
+      </div>
+      <div class="mc-sec">
+        <span class="mc-label">สถานะ</span>
+        <div class="st-pick" id="mcStatus">${statusChips(m.status)}</div>
+      </div>
+      <div class="mc-foot">
+        <button class="btn-ghost" data-mc="edit">
+          <svg viewBox="0 0 24 24" class="ic"><path d="M4 20h4l10-10-4-4L4 16v4z M14 6l4 4" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/></svg>
+          แก้ไข
+        </button>
+        <button class="btn-ghost mc-pin" id="mcPin" data-mc="pin"></button>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+
+  const q = s => el.querySelector(s), sheet = q('.mc'), input = q('#mcEp'), saved = q('#mcSaved'), next = q('.mc-next');
+  const epVal = ()=> input.value === '' ? null : parseInt(input.value, 10);
+  let flashT, typeT;
+  const flash = ()=>{
+    saved.textContent = 'บันทึกแล้ว ✓'; saved.classList.add('ok');
+    clearTimeout(flashT); flashT = setTimeout(()=>{ saved.textContent = 'บันทึกอัตโนมัติ'; saved.classList.remove('ok'); }, 1400);
+  };
+  const syncNext = ()=>{                                // "อ่านต่อ ตอน N+1" only makes sense once an episode is set
+    const ok = Number.isInteger(m.ep) && m.ep < EP_MAX;
+    next.hidden = !ok;
+    if(ok) next.textContent = 'อ่านต่อ ตอนที่ ' + (m.ep + 1);
+  };
+  const syncPin = ()=>{
+    const b = q('#mcPin');
+    b.classList.toggle('on', !!m.pinned);
+    b.innerHTML = PIN_SVG + (m.pinned ? 'เลิกปักหมุด' : 'ปักหมุด');
+  };
+  const commitEp = v =>{ setEpisode(m, v); patchEpLabel(m); mcDirty = true; syncNext(); flash(); };
+  syncNext(); syncPin();
+
+  input.addEventListener('input', ()=>{
+    input.value = input.value.replace(/\D/g, '').slice(0, 4);
+    clearTimeout(typeT);
+    typeT = setTimeout(()=>{ if(input.value !== '') commitEp(epVal()); }, 450);   // save while typing (an empty box is only cleared on leave)
+  });
+  input.addEventListener('change', ()=>{ clearTimeout(typeT); commitEp(epVal()); });
+  input.addEventListener('keydown', e=>{ if(e.key === 'Enter'){ e.preventDefault(); input.blur(); } });
+
+  el.addEventListener('click', e=>{
+    if(e.target === el){ closeManhwaCard(); return; }        // tap outside
+    const st = e.target.closest('[data-st]');
+    if(st){
+      if(m.status === st.dataset.st) delete m.status; else m.status = st.dataset.st;
+      saveState(); mcDirty = true; Sound.click(); flash();
+      q('#mcStatus').innerHTML = statusChips(m.status);
+      return;
+    }
+    const b = e.target.closest('[data-mc]'); if(!b) return;
+    switch(b.dataset.mc){
+      case 'close': closeManhwaCard(); break;
+      case 'open': openManhwa(id); closeManhwaCard(); break;
+      case 'next':
+        if(Number.isInteger(m.ep) && m.ep < EP_MAX){ setEpisode(m, m.ep + 1); patchEpLabel(m); mcDirty = true; }
+        openManhwa(id); closeManhwaCard(); break;
+      case 'minus': { Sound.click(); const v = epVal(); if(v === null) break; input.value = String(Math.max(0, v - 1)); clearTimeout(typeT); commitEp(epVal()); break; }
+      case 'plus':  { Sound.click(); const v = epVal(); input.value = String(Math.min(EP_MAX, (v === null ? 0 : v) + 1)); clearTimeout(typeT); commitEp(epVal()); break; }
+      case 'clear': Sound.click(); clearTimeout(typeT); input.value = ''; commitEp(null); break;
+      case 'pin': togglePin(id); syncPin(); break;
+      case 'edit':                                           // the form lives in the main modal: close the card, come back to it afterwards
+        closeManhwaCard();
+        openManhwaForm(id);
+        onModalClose = ()=> showManhwaCard(id);
+        break;
+    }
+  });
+
+  // swipe down to close
+  let y0 = null, dy = 0;
+  sheet.addEventListener('touchstart', e=>{ y0 = (sheet.scrollTop <= 0 && e.touches.length === 1) ? e.touches[0].clientY : null; dy = 0; }, {passive:true});
+  sheet.addEventListener('touchmove', e=>{
+    if(y0 === null) return;
+    dy = e.touches[0].clientY - y0;
+    if(dy > 0){ sheet.style.transition = 'none'; sheet.style.transform = `translateY(${dy}px)`; }
+  }, {passive:true});
+  sheet.addEventListener('touchend', ()=>{
+    if(y0 === null) return;
+    sheet.style.transition = '';
+    if(dy > 90) closeManhwaCard(); else sheet.style.transform = '';
+    y0 = null; dy = 0;
+  }, {passive:true});
+
+  mcKeyHandler = e=>{ if(e.key === 'Escape') closeManhwaCard(); };
+  document.addEventListener('keydown', mcKeyHandler);
+  Sound.pop();
+  sheet.focus({preventScroll:true});
 }
 
 /* quick-add (+) next to "เลือก" */
@@ -732,8 +906,8 @@ function openHeroineForm(id){
 }
 
 /* -------------------- Search -------------------- */
-$('#searchInput').addEventListener('input', e=>{
-  const q = e.target.value.trim().toLowerCase();
+function renderSearch(){
+  const q = $('#searchInput').value.trim().toLowerCase();
   const box = $('#searchResults');
   if(!q){ box.innerHTML = '<p class="hint">เริ่มพิมพ์เพื่อค้นหา</p>'; return; }
   const m = state.manhwa.filter(x => x.title.toLowerCase().includes(q) || (x.desc||'').toLowerCase().includes(q));
@@ -745,10 +919,19 @@ $('#searchInput').addEventListener('input', e=>{
   if(h.length) html += `<div class="search-section"><h4><span class="kr-mini">여주</span> นางเอก (${h.length})</h4><div class="grid">${h.map(heroineCard).join('')}</div></div>`;
   if(!html) html = '<p class="hint">ไม่พบผลลัพธ์</p>';
   box.innerHTML = html;
+  box.querySelectorAll('.card').forEach(card=>{                        // a manhwa card (has an open button) can be tapped for the floating card
+    if(card.querySelector('[data-action="open"]')) card.classList.add('tap');
+  });
   box.querySelectorAll('[data-action="open"]').forEach(b=> b.addEventListener('click',()=> openManhwa(b.dataset.id)));
   box.querySelectorAll('[data-action="edit"]').forEach(b=> b.addEventListener('click',()=> openManhwaForm(b.dataset.id)));
   box.querySelectorAll('[data-action="view"]').forEach(b=> b.addEventListener('click',()=> viewCollection(b.dataset.id)));
   box.querySelectorAll('[data-action="edit-h"]').forEach(b=> b.addEventListener('click',()=> openHeroineForm(b.dataset.id)));
+}
+$('#searchInput').addEventListener('input', renderSearch);
+$('#searchResults').addEventListener('click', e=>{
+  const card = e.target.closest('.card.tap');
+  if(!card || e.target.closest('button, a, input')) return;             // buttons keep their own job
+  showManhwaCard(card.dataset.id);
 });
 
 /* -------------------- More menu actions -------------------- */
@@ -765,6 +948,7 @@ document.querySelectorAll('.more-item').forEach(it=>{
     else if(a==='streak') openStreakModal();
     else if(a==='rec-toggle') toggleRecommend();
     else if(a==='recommend') openRecommendSettings();
+    else if(a==='whatsnew') openUpdatesModal();
     else if(a==='update') forceUpdate();
     else if(a==='install') triggerInstall();
   });
@@ -1707,7 +1891,7 @@ function openReceiveModal(){
 }
 
 /* -------------------- PWA service worker -------------------- */
-const APP_VERSION = '6';   // keep in step with CACHE in sw.js (manhwa-v6)
+const APP_VERSION = '7';   // keep in step with CACHE in sw.js (manhwa-v7)
 $('#appVersion').textContent = 'เวอร์ชัน ' + APP_VERSION + ' · แตะเพื่อดึงเวอร์ชันล่าสุด';
 
 if('serviceWorker' in navigator){
@@ -1747,7 +1931,7 @@ async function forceUpdate(){
       await Promise.all(keys.map(k=> caches.delete(k)));
     }
     // refresh the browser's HTTP cache too (GitHub Pages sends max-age=600)
-    await Promise.all(['./','index.html','style.css','script.js','qr.js','recommend.js','manifest.json','sw.js']
+    await Promise.all(['./','index.html','style.css','script.js','qr.js','recommend.js','updates.js','manifest.json','sw.js']
       .map(u=> fetch(u, {cache:'reload'}).catch(()=>{})));
   }catch(_){}
   location.reload();
@@ -1824,29 +2008,39 @@ async function loadRecPrefs(){
 }
 function saveRecPrefs(){ return dbSet('rec_prefs', recPrefs).catch(()=>{}); }
 
+// The recommendation (the 4-hourly one, "สุ่มให้หน่อย", and the one opened from a notification) is a centred window:
+// #recCard is the dimmed backdrop, .rec-card inside it is the window.
+let recKeyHandler = null;
+function dropRecKey(){ if(recKeyHandler){ document.removeEventListener('keydown', recKeyHandler); recKeyHandler = null; } }
 function hideRecCard(){
   const c = $('#recCard'); if(!c) return;
+  dropRecKey();
   c.classList.add('out');
   setTimeout(()=> c.remove(), 220);
 }
 function showRecCard(m, greeting, opts){
   opts = opts || {};
   const old = $('#recCard'); if(old) old.remove();
+  dropRecKey();
+  dropRepairWarn();                                          // the window goes first; the reminder is shown again after it
   const el = document.createElement('div');
-  el.className = 'rec-card'; el.id = 'recCard'; el.setAttribute('role','status');
-  el.innerHTML = `
+  el.className = 'rec-win'; el.id = 'recCard';
+  el.innerHTML = `<div class="rec-card" role="dialog" aria-modal="true" aria-label="มังฮวาแนะนำ" tabindex="-1">
     <button class="rec-x" data-rec="close" aria-label="ปิด">
       <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
     </button>
     <div class="rec-greet">${escapeHTML(greeting)}</div>
     <div class="rec-label">${opts.surprise ? '<span class="kr-mini">랜덤</span> สุ่มมาให้เธอแล้วน้า' : `<span class="kr-mini">추천</span> ${ManhwaRec.RECOMMEND_LABEL}`}</div>
-    <div class="rec-cover">${m.img ? `<img src="${m.img}" alt="">` : placeholderImg()}</div>
-    <div class="rec-title">“${escapeHTML(m.title)}”</div>
+    <div class="rec-cover" data-rec="detail" role="button" tabindex="0" aria-label="ดูรายละเอียด">${m.img ? `<img src="${m.img}" alt="">` : placeholderImg()}</div>
+    <div class="rec-title" data-rec="detail" role="button" tabindex="0">“${escapeHTML(m.title)}”</div>
+    <div class="rec-tip">แตะรูปปกเพื่อดูการ์ด / แก้ตอนได้น้า</div>
     <div class="rec-actions">
       ${opts.surprise ? '<button class="btn-ghost sm" data-rec="reroll">สุ่มใหม่</button>' : '<button class="btn-ghost sm" data-rec="later">ไว้ก่อนน้า</button>'}
       <button class="btn-primary sm" data-rec="open">อ่านเลย</button>
-    </div>`;
+    </div>
+  </div>`;
   el.addEventListener('click', e=>{
+    if(e.target === el){ hideRecCard(); return; }          // tap outside the window
     const b = e.target.closest('[data-rec]'); if(!b) return;
     const act = b.dataset.rec;
     if(act === 'reroll'){                                   // surprise me again (never the same one twice in a row)
@@ -1854,14 +2048,22 @@ function showRecCard(m, greeting, opts){
       if(n){ showRecCard(n, ManhwaRec.randomGreeting(), opts); return; }
     }
     if(act === 'open') openManhwa(m.id);
+    if(act === 'detail') showManhwaCard(m.id);                // the floating card; this card closes below
     if(act === 'later'){ toast(ManhwaRec.randomLaterReply()); Sound.soft(); }   // she answers back
     if(act !== 'reroll') hideRecCard();
   });
+  el.addEventListener('keydown', e=>{
+    const b = e.target.closest('[data-rec="detail"]');
+    if(b && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); b.click(); }
+  });
   document.body.appendChild(el);
+  recKeyHandler = e=>{ if(e.key === 'Escape') hideRecCard(); };
+  document.addEventListener('keydown', recKeyHandler);
   Sound.pop();
+  el.querySelector('.rec-card').focus({preventScroll:true});
 }
 
-// opened from a notification ("อ่านเลย" or tapping it): show that recommendation as a card inside the app
+// opened from a notification ("อ่านเลย" or tapping it): show that recommendation as a window inside the app
 function showRecFromNotification(id, greeting){
   const m = state.manhwa.find(x => x.id === id);
   if(!m){ toast('ไม่พบมังฮวาเรื่องนี้ในคลังแล้ว'); return false; }
@@ -1882,6 +2084,7 @@ function pickRec(){
 async function maybeShowRec(){
   if(!ManhwaRec.isDue(recPrefs)) return;
   if(state.manhwa.length === 0 || !$('#modal').hidden || document.hidden) return;
+  if($('#updPopup') || $('#repairWarn') || $('#manhwaCard')) return;     // something else is on screen: try again next minute
   const m = pickRec(); if(!m) return;
   recPrefs.lastAt = Date.now(); recPrefs.lastId = m.id;
   await saveRecPrefs();
@@ -1999,9 +2202,12 @@ function saveStreak(){ return dbSet('streak_v1', streakState).catch(()=>{}); }
 
 function renderStreakChip(){
   const chip = $('#streakChip'); if(!chip) return;
-  const n = ManhwaRec.currentStreak(streakState, Date.now());
-  $('#streakText').textContent = n > 0 ? n + ' วัน' : 'เริ่มสตรีค';
-  chip.classList.toggle('hot', n > 0);
+  const st = ManhwaRec.streakStatus(streakState, Date.now());
+  const fix = st.can ? st.repair : null;                      // something that can be restored right now
+  chip.classList.toggle('hot', st.count > 0);
+  chip.classList.toggle('broken', !!fix && !fix.merge);       // broken, not started again: "กู้สตรีค N วัน"
+  chip.classList.toggle('fixable', !!fix && fix.merge);       // started again, the old one can still be joined: a small dot
+  $('#streakText').textContent = fix && !fix.merge ? 'กู้สตรีค ' + fix.count + ' วัน' : st.count > 0 ? st.count + ' วัน' : 'เริ่มสตรีค';
 }
 async function recordRead(){
   try{
@@ -2015,7 +2221,7 @@ async function recordRead(){
 }
 // show a waiting certificate (only while the app is on screen; one at a time)
 async function checkPendingCert(){
-  if(document.hidden || $('#certOverlay') || !streakState.pending.length) return;
+  if(document.hidden || $('#certOverlay') || $('#updPopup') || !streakState.pending.length) return;
   const date = streakState.pending.shift();
   await saveStreak();
   const cert = streakState.certs.find(c => c.date === date);
@@ -2102,40 +2308,262 @@ async function saveCertificateImage(cert){
   }, 'image/png');
 }
 
-function openStreakModal(){
-  const now = Date.now(), n = ManhwaRec.currentStreak(streakState, now), step = ManhwaRec.STREAK_STEP;
+const fmtLeft = ms => {
+  const h = Math.floor(ms / 3.6e6), m = Math.floor(ms % 3.6e6 / 6e4);
+  return h > 0 ? `${h} ชม. ${m} นาที` : `${Math.max(m, 1)} นาที`;
+};
+const SK_DOW = ['อา','จ','อ','พ','พฤ','ศ','ส'];
+const RESTORE_FAIL = {
+  none:    'ตอนนี้ไม่มีสตรีคให้กู้น้า',
+  quota:   'สิทธิ์กู้เดือนนี้ไม่พอแล้วอ่ะ 🥺',
+  clock:   'เวลาในเครื่องดูย้อนหลังแปลกๆ น้า ตอนนี้เลยกู้ให้ไม่ได้ 🥺'
+};
+
+function repairBoxHTML(st, confirming){
+  const r = st.repair; if(!r) return '';
+  if(!st.can){
+    const why = st.reason === 'clock' ? RESTORE_FAIL.clock
+      : `สิทธิ์กู้เดือนนี้เหลือ ${st.quota} ครั้ง แต่ต้องใช้ ${r.missed} ครั้ง เลยกู้ไม่ได้อ่ะ 🥺 รอเดือนหน้าน้า`;
+    return `<div class="sk-repair off"><b>สตรีค ${r.count} วัน ขาดไป ${r.missed} วัน</b><p>${why}</p></div>`;
+  }
+  const head = r.merge
+    ? `<b>🩹 สตรีค ${r.count} วัน ยังกู้ต่อได้อยู่น้า</b>
+       <p>กู้แล้วฉันจะต่อสตรีคเก่ากับที่เธออ่านมา เป็น <b>${r.count + st.count} วัน</b> · เหลือเวลาอีก <b>${fmtLeft(r.left)}</b></p>`
+    : `<b>💔 สตรีค ${r.count} วัน ขาดไป ${r.missed} วันแล้วน้า</b>
+       <p>แต่ยังกู้ได้นะ! เหลือเวลาอีก <b>${fmtLeft(r.left)}</b></p>`;
+  const act = confirming
+    ? `<p class="sk-ask">ใช้ ${r.missed} สิทธิ์ (เหลือ ${st.quota - r.missed}/${st.max} ครั้งในเดือนนี้) ยืนยันนะ?</p>
+       <div class="sk-confirm"><button class="btn-ghost sm" data-sk="cancel">ยกเลิก</button><button class="btn-primary sm" data-sk="restore">ยืนยันกู้เลย</button></div>`
+    : `<button class="btn-primary" data-sk="ask">กู้สตรีค (ใช้ ${r.missed} สิทธิ์)</button>`;
+  return `<div class="sk-repair">${head}${act}</div>`;
+}
+function calendarHTML(){
+  const cells = ManhwaRec.calendarDays(streakState, Date.now(), 5);
+  return `<div class="sk-cal" role="img" aria-label="ปฏิทินสตรีค 5 สัปดาห์ล่าสุด">${SK_DOW.map(d => `<span class="sk-dow">${d}</span>`).join('')}${
+    cells.map(c => `<span class="sk-day ${c.state}${c.today ? ' now' : ''}">${c.dom}</span>`).join('')}</div>
+    <div class="sk-legend"><span><i class="read"></i>อ่านแล้ว</span><span><i class="saved"></i>กู้แล้ว</span><span><i class="missed"></i>ขาด</span></div>`;
+}
+function streakModalHTML(confirming){
+  const now = Date.now(), st = ManhwaRec.streakStatus(streakState, now), n = st.count, step = ManhwaRec.STREAK_STEP;
   const next = (Math.floor(n/step)+1) * step, left = next - n;
-  const readToday = streakState.lastDay === ManhwaRec.dayIndex(now);
   const pct = Math.round(((n % step) / step) * 100);
   const certs = [...streakState.certs].reverse();
-  openModal('สตรีคการอ่าน', `
+  const note = st.readToday ? 'วันนี้อ่านแล้ว ✓ เก่งมากก~'
+    : st.repair && !st.repair.merge ? 'สตรีคขาดไปแล้วน้า... เปิดอ่านสักเรื่องเพื่อเริ่มใหม่ หรือกู้คืนก็ได้ 🥺'
+    : n > 0 ? 'วันนี้ยังไม่ได้อ่านน้า อย่าให้สตรีคหลุดนะ 🥺' : 'เปิดอ่านมังฮวาสักเรื่องวันนี้ เพื่อเริ่มนับสตรีค 💕';
+  const dots = Array.from({length: st.max}, (_, i) => `<i class="${i < st.quota ? 'on' : ''}"></i>`).join('');
+  return `
     <div class="streak-hero">
       <div class="streak-fire">${FIRE_SVG}</div>
       <div class="streak-big">${n}<small> วัน</small></div>
-      <p class="rec-note" style="text-align:center">${readToday ? 'วันนี้อ่านแล้ว ✓ เก่งมากก~' : n>0 ? 'วันนี้ยังไม่ได้อ่านน้า อย่าให้สตรีคหลุดนะ 🥺' : 'เปิดอ่านมังฮวาสักเรื่องวันนี้ เพื่อเริ่มนับสตรีค 💕'}</p>
+      <p class="rec-note" style="text-align:center">${note}</p>
     </div>
+    ${repairBoxHTML(st, confirming)}
     <div class="streak-bar"><i style="width:${pct}%"></i></div>
-    <p class="rec-note" style="text-align:center">อีก <b>${left}</b> วัน ถึงเกียรติบัตร ${next} วัน · สตรีคสูงสุด ${streakState.best} วัน</p>
+    <p class="rec-note" style="text-align:center">อีก <b>${left}</b> วัน ถึงเกียรติบัตร ${next} วัน · สตรีคสูงสุด ${st.best} วัน</p>
+    <div class="sk-quota"><span>สิทธิ์กู้สตรีคเดือนนี้</span><span class="sk-dots">${dots}</span><b>${st.quota}/${st.max}</b></div>
+    <p class="rec-note" style="text-align:center">กู้ได้ภายใน 48 ชม. · ขาดกี่วันใช้สิทธิ์เท่านั้นวัน · รีเซ็ตทุกวันที่ 1</p>
+    <h4 class="sk-h">ปฏิทินสตรีค</h4>
+    ${calendarHTML()}
+    <h4 class="sk-h">เกียรติบัตร</h4>
     <div class="cert-list">${certs.length ? certs.map(c => `
       <button class="cert-row" data-days="${c.days}" data-date="${c.date}">
         <span class="cert-row-ic">${'<svg viewBox="0 0 24 24"><path d="M12 2.5c.6 3.2-1.2 4.8-2.8 6.9C7.6 11.5 6.5 13.2 6.5 15.4a5.5 5.5 0 0 0 11 0c0-2.1-.9-3.6-2.1-4.9-.3 1.6-1 2.6-2.2 3.1.6-3.4-.1-8.1-1.2-11.1z" fill="currentColor"/></svg>'}</span>
         <span><b>เกียรติบัตร ${c.days} วัน</b><small>${certDate(c)}</small></span>
         <span class="cert-row-go">ดู</span>
       </button>`).join('') : '<p class="rec-note" style="text-align:center">ยังไม่มีเกียรติบัตร — อ่านต่อเนื่องครบ '+step+' วันแรกเลยน้า 🌷</p>'}</div>
-    <div class="modal-actions"><button class="btn-primary" data-close>ปิด</button></div>`);
+    <div class="modal-actions"><button class="btn-primary" data-close>ปิด</button></div>`;
+}
+let skConfirming = false;                       // the "are you sure?" step of a restore
+const isStreakModalOpen = ()=> !$('#modal').hidden && !!$('#modalBody .streak-hero');
+function drawStreakModal(){
+  $('#modalBody').innerHTML = streakModalHTML(skConfirming);
+  $$('#modalBody [data-close]').forEach(b => b.addEventListener('click', closeModal));
+  $$('#modalBody [data-sk]').forEach(b => b.addEventListener('click', ()=>{
+    Sound.click();
+    const a = b.dataset.sk;
+    if(a === 'ask'){ skConfirming = true; drawStreakModal(); }
+    else if(a === 'cancel'){ skConfirming = false; drawStreakModal(); }
+    else if(a === 'restore') doRestore();
+  }));
   $$('#modalBody .cert-row').forEach(b => b.addEventListener('click', ()=>{
     const cert = streakState.certs.find(c => c.days === +b.dataset.days && c.date === +b.dataset.date);
     if(cert){ closeModal(); showCertificate(cert); }
   }));
 }
+function refreshStreakModal(){ if(isStreakModalOpen()) drawStreakModal(); }
+function openStreakModal(){
+  skConfirming = false;
+  openModal('สตรีคการอ่าน', '');
+  drawStreakModal();
+}
+async function doRestore(){
+  await loadStreak();                                              // another tab / the service worker may have changed it
+  skConfirming = false;
+  const r = ManhwaRec.restoreStreak(streakState, Date.now());
+  if(!r.ok){ toast(RESTORE_FAIL[r.reason] || RESTORE_FAIL.none); Sound.warn(); renderStreakChip(); refreshStreakModal(); return; }
+  streakState = r.streak;
+  await saveStreak();
+  renderStreakChip(); refreshStreakModal();
+  toast(ManhwaRec.randomRestoreMessage()); Sound.pop();
+  if(r.cert) checkPendingCert();                                   // old + new streak reached a certificate
+}
+
+/* "restore window is almost over" reminder: once per window, only when the app is on screen */
+const REPAIR_WARN_MS = 6 * 3600e3, REPAIR_WARN_KEY = 'manhwa_repair_warned';
+let repairWarned = '';
+function hideRepairWarn(){
+  const c = $('#repairWarn'); if(!c) return;
+  c.classList.add('out'); setTimeout(()=> c.remove(), 220);
+}
+function dropRepairWarn(){                                   // remove the reminder and forget that it was shown
+  const c = $('#repairWarn'); if(!c) return;
+  c.remove(); repairWarned = '';
+  try{ localStorage.removeItem(REPAIR_WARN_KEY); }catch(_){}
+}
+function maybeWarnRepair(){
+  if(document.hidden || !$('#modal').hidden) return;
+  if($('#repairWarn') || $('#recCard') || $('#certOverlay') || $('#updPopup') || $('#manhwaCard')) return;
+  const st = ManhwaRec.streakStatus(streakState, Date.now());
+  if(!st.can || st.repair.left > REPAIR_WARN_MS) return;
+  const mark = String(st.repair.deadline);
+  if(repairWarned === mark) return;
+  try{ if(localStorage.getItem(REPAIR_WARN_KEY) === mark){ repairWarned = mark; return; } localStorage.setItem(REPAIR_WARN_KEY, mark); }catch(_){}
+  repairWarned = mark;
+  const el = document.createElement('div');
+  el.className = 'rec-card repair-warn'; el.id = 'repairWarn'; el.setAttribute('role', 'status');
+  el.innerHTML = `
+    <button class="rec-x" data-rw="close" aria-label="ปิด"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg></button>
+    <div class="rec-greet">สตรีคใกล้หมดเวลากู้แล้วน้า ⏳</div>
+    <p class="rec-note">สตรีค ${st.repair.count} วันของเธอ เหลือเวลากู้อีกแค่ <b>${fmtLeft(st.repair.left)}</b> เอง กู้เลยมั้ย? 🥺</p>
+    <div class="rec-actions">
+      <button class="btn-ghost sm" data-rw="close">ไว้ก่อนน้า</button>
+      <button class="btn-primary sm" data-rw="go">กู้เลย</button>
+    </div>`;
+  el.addEventListener('click', e=>{
+    const b = e.target.closest('[data-rw]'); if(!b) return;
+    hideRepairWarn();
+    if(b.dataset.rw === 'go') openStreakModal();
+  });
+  document.body.appendChild(el);
+  Sound.pop();
+}
+
+/* -------------------- Day rollover (00:00) -------------------- */
+// The streak, today's list and the restore countdown all depend on the date, so they are redrawn the moment a new day starts
+// (a timer set for the next 00:00, plus a check every minute and whenever the app comes back to the screen).
+let currentDay = ManhwaRec.dayIndex(Date.now()), midnightTimer = null;
+function scheduleMidnight(){
+  clearTimeout(midnightTimer);
+  const n = new Date();
+  midnightTimer = setTimeout(checkDay, new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1) - n + 300);
+}
+function checkDay(){
+  const d = ManhwaRec.dayIndex(Date.now());
+  const rolled = d !== currentDay;
+  if(rolled){ currentDay = d; scheduleMidnight(); }
+  if(document.hidden) return;                                       // redrawn when the app is shown again
+  if(rolled) renderToday();
+  renderStreakChip(); refreshStreakModal(); maybeWarnRepair();
+}
+scheduleMidnight();
+setInterval(checkDay, 60 * 1000);
+document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) checkDay(); });
+window.addEventListener('focus', checkDay);
+window.addEventListener('pageshow', checkDay);
+
 $('#streakChip').addEventListener('click', ()=>{ Sound.click(); openStreakModal(); });
 
+/* -------------------- What's new (update notes) -------------------- */
+// updates.js holds the notes. The pop-up shows the newest one only the first time the app is opened after it;
+// อื่นๆ → "มีอะไรใหม่" lists all of them.
+const LATEST_UPDATE = ManhwaUpdates.latest;
+let seenUpdate = null;
+async function loadSeenUpdate(){ try{ seenUpdate = (await dbGet('seen_update')) || null; }catch(_){} }
+const hasUnseenUpdate = ()=> seenUpdate !== LATEST_UPDATE.id;
+function refreshUpdateBadge(){
+  const on = hasUnseenUpdate();
+  $('#updNewPill').hidden = !on;
+  document.querySelector('.nav-btn[data-target="more"]').classList.toggle('has-dot', on);
+}
+async function markUpdateSeen(){
+  seenUpdate = LATEST_UPDATE.id;
+  refreshUpdateBadge();
+  try{ await dbSet('seen_update', seenUpdate); }catch(_){}
+}
+const updateDate = u => u.date ? new Date(u.date + 'T00:00:00').toLocaleDateString('th-TH', {day:'numeric', month:'long', year:'numeric'}) : '';
+function updateSectionsHTML(u){
+  return u.sections.map(sec => `
+    <section class="upd-sec">
+      <h4><span class="upd-ic" aria-hidden="true">${escapeHTML(sec.icon)}</span>${escapeHTML(sec.title)}</h4>
+      <ul>${sec.items.map(t => `<li>${escapeHTML(t)}</li>`).join('')}</ul>
+    </section>`).join('');
+}
+function showUpdatePopup(u, onClose){
+  const el = document.createElement('div');
+  el.className = 'upd-backdrop'; el.id = 'updPopup';
+  el.innerHTML = `
+    <div class="upd" role="dialog" aria-modal="true" aria-label="อัปเดตใหม่">
+      <div class="upd-head">
+        <span class="upd-tag">NEW · เวอร์ชัน ${escapeHTML(u.version)}</span>
+        ${u.date ? `<small class="upd-date">${updateDate(u)}</small>` : ''}
+        <h3 class="upd-title">${escapeHTML(u.title)}</h3>
+        <p class="upd-intro">${escapeHTML(u.intro)}</p>
+      </div>
+      <div class="upd-scroll">${updateSectionsHTML(u)}</div>
+      <div class="upd-actions">
+        <button class="btn-ghost sm" data-upd="all">ดูย้อนหลัง</button>
+        <button class="btn-primary sm" data-upd="ok">รับทราบน้า 💕</button>
+      </div>
+    </div>`;
+  const finish = async (openAll)=>{
+    if(!el.isConnected) return;
+    document.removeEventListener('keydown', onKey);
+    el.remove();
+    await markUpdateSeen();
+    if(onClose) onClose();
+    if(openAll) openUpdatesModal();
+  };
+  const onKey = e=>{ if(e.key === 'Escape') finish(false); };
+  el.addEventListener('click', e=>{
+    const b = e.target.closest('[data-upd]');
+    if(b) finish(b.dataset.upd === 'all');
+    else if(e.target === el) finish(false);
+  });
+  document.addEventListener('keydown', onKey);
+  document.body.appendChild(el);
+  Sound.pop();
+}
+function openUpdatesModal(){
+  Sound.click();
+  openModal('มีอะไรใหม่', `<div class="upd-list">${ManhwaUpdates.UPDATES.map((u, i) => `
+    <details class="upd-item"${i === 0 ? ' open' : ''}>
+      <summary>
+        <span class="upd-ver">เวอร์ชัน ${escapeHTML(u.version)}</span>
+        <span class="upd-name">${escapeHTML(u.title)}</span>
+        ${i === 0 ? '<span class="upd-latest">ล่าสุด</span>' : ''}
+        ${u.date ? `<small>${updateDate(u)}</small>` : ''}
+      </summary>
+      <p class="upd-intro">${escapeHTML(u.intro)}</p>
+      ${updateSectionsHTML(u)}
+    </details>`).join('')}</div>
+    <div class="modal-actions"><button class="btn-primary" data-close>ปิด</button></div>`);
+  markUpdateSeen();
+}
+
 /* -------------------- Init -------------------- */
+// what normally follows opening the app: a recommendation (after a moment), a waiting certificate, the restore reminder
+function afterIntro(){
+  setTimeout(async ()=>{ await maybeShowRec(); maybeWarnRepair(); }, 900);     // recommendation window first, then the reminder (skipped while it is open)
+  checkPendingCert();
+}
 (async function init(){
   await loadState();
   await loadRecPrefs();
   await loadStreak();
+  await loadSeenUpdate();
   refreshRecToggle();
+  refreshUpdateBadge();
   renderManhwa();
   // opened via a share link?
   const code = extractShareCode(location.hash);
@@ -2148,7 +2576,8 @@ $('#streakChip').addEventListener('click', ()=>{ Sound.click(); openStreakModal(
     checkPendingCert();
   }
   else if(code) showReceive(code, true);
-  else { setTimeout(maybeShowRec, 900); checkPendingCert(); }
+  else if(hasUnseenUpdate()) showUpdatePopup(LATEST_UPDATE, afterIntro);     // first open after an update: show it once, then the usual
+  else afterIntro();
 })();
 window.addEventListener('hashchange', ()=>{
   const code = extractShareCode(location.hash);

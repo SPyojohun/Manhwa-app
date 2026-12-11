@@ -1,7 +1,7 @@
 /* Manhwa Library — Service Worker (offline shell)
    Strategy: NETWORK-FIRST for the app's own files (so a new deploy shows up right away),
    falling back to the cache only when offline. Bump CACHE when you want old caches purged. */
-const CACHE = 'manhwa-v6';  // v6: status, surprise, smart picks, streak + certificates, notification replies
+const CACHE = 'manhwa-v7';  // v7: floating manhwa card, streak restore + calendar, midnight refresh, update notes
 importScripts('recommend.js');
 const ASSETS = [
   './',
@@ -10,6 +10,7 @@ const ASSETS = [
   './script.js',
   './qr.js',
   './recommend.js',
+  './updates.js',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',

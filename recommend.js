@@ -65,6 +65,21 @@
     'สุดยอดดด! รักเธอที่สุดเลย ไปต่อด้วยกันอีกนะ 💖'
   ];
 
+  // she reacts when you restore a broken streak
+  const RESTORE_MESSAGES = [
+    'กู้สตรีคให้แล้วน้า~ คราวหน้าอย่าลืมฉันอีกนะ 🥺💕',
+    'เฮ้อ โล่งอก... ฉันกลัวสตรีคเธอหายไปแล้วเชียว 😮',
+    'เรียบร้อยค่า! แต่สัญญานะว่าจะมาอ่านกับฉันทุกวัน 🤙💗',
+    'ไม่เป็นไรน้า ฉันช่วยเก็บไว้ให้แล้ว ไปต่อด้วยกันเลย 🌷',
+    'จุ๊บๆ ช่วยชีวิตสตรีคได้ทันเลย ใจฟูจัง 😘',
+    'กู้คืนสำเร็จ! คราวหน้าห้ามหายไปเงียบๆ อีกน้า 😤💞'
+  ];
+
+  // streak restore rules
+  const RESTORES_PER_MONTH = 4;     // restores you can use per calendar month (local time)
+  const RESTORE_WINDOW_DAYS = 2;    // 48 h, counted from the moment the first missed day ended (00:00)
+  const CAL_KEEP_DAYS = 120;        // how many reading days are remembered for the calendar
+
   // how often a message is sent, and when it stays quiet (local time, 24h clock)
   const REC_INTERVAL_MS = 4 * 60 * 60 * 1000;   // every 4 hours
   const QUIET_FROM = 0, QUIET_TO = 7;           // no messages from 00:00 to 06:59
@@ -121,12 +136,53 @@
   }
 
   // ---- reading streak (pure functions: the page and the service worker both call them) ----
+  // A "day" is the local calendar day as an integer. 00:00 local time is where one day ends and the next begins.
   function dayIndex(t){
     const d = new Date(t);
     return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5);   // local calendar day
   }
+  function dayStart(idx){                                   // local 00:00 (ms) of a day index
+    const d = new Date(idx * 864e5);
+    return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()).getTime();
+  }
+  function monthKey(t){
+    const d = new Date(t);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  }
   function normStreak(s){
-    return Object.assign({count: 0, best: 0, lastDay: -1, certs: [], pending: []}, s || {});
+    const o = Object.assign({
+      count: 0, best: 0, lastDay: -1, certs: [], pending: [],
+      days: null,                                     // reading days (for the calendar)
+      saved: [],                                      // days that were saved by a restore
+      restores: {month: '', used: 0},                 // monthly restore quota
+      repair: null,                                   // snapshot of a broken streak that was started again: {count,lastDay,resumedDay}
+      lastAt: 0                                       // last time the streak changed (spots a clock set back)
+    }, s || {});
+    o.certs = (o.certs || []).slice();
+    o.pending = (o.pending || []).slice();
+    o.saved = (o.saved || []).slice();
+    o.restores = Object.assign({month: '', used: 0}, o.restores);
+    o.repair = o.repair ? Object.assign({}, o.repair) : null;
+    if(Array.isArray(o.days)) o.days = o.days.slice();
+    else {                                            // saved before the calendar existed: rebuild it from count / lastDay
+      o.days = [];
+      if(o.count > 0 && o.lastDay >= 0)
+        for(let d = Math.max(o.lastDay - o.count + 1, o.lastDay - CAL_KEEP_DAYS + 1); d <= o.lastDay; d++) o.days.push(d);
+    }
+    return o;
+  }
+  function addDay(s, d, today){                       // remember a reading day (sorted, last CAL_KEEP_DAYS only)
+    if(!s.days.includes(d)) s.days.push(d);
+    s.days.sort((a, b) => a - b);
+    const min = today - CAL_KEEP_DAYS;
+    s.days = s.days.filter(x => x > min);
+    s.saved = s.saved.filter(x => x > min);
+  }
+  function repairDeadline(lastDay){                   // lastDay + 1 = first missed day; it ends at 00:00 of lastDay + 2
+    return dayStart(lastDay + 2 + RESTORE_WINDOW_DAYS);
+  }
+  function makeCert(days, now, rnd){
+    return {days, date: now, msg: Math.floor((rnd || Math.random)() * STREAK_MESSAGES.length)};
   }
   // call when the user reads something. Returns {streak, changed, cert?} — cert is set when a milestone was hit
   function advanceStreak(prev, now, rnd){
@@ -134,12 +190,20 @@
     now = now || Date.now();
     const today = dayIndex(now);
     if(s.lastDay === today) return {streak: s, changed: false};
-    s.count = (s.lastDay === today - 1) ? s.count + 1 : 1;     // missed a day -> starts again at 1
+    if(s.lastDay === today - 1) s.count += 1;
+    else {
+      // a running streak is broken: keep a snapshot so it can still be restored inside the 48 h window
+      s.repair = (s.count > 0 && s.lastDay >= 0 && now < repairDeadline(s.lastDay))
+        ? {count: s.count, lastDay: s.lastDay, resumedDay: today} : null;
+      s.count = 1;                                            // missed a day -> starts again at 1
+    }
     s.lastDay = today;
+    s.lastAt = now;
     s.best = Math.max(s.best, s.count);
+    addDay(s, today, today);
     let cert = null;
     if(s.count % STREAK_STEP === 0){
-      cert = {days: s.count, date: now, msg: Math.floor((rnd || Math.random)() * STREAK_MESSAGES.length)};
+      cert = makeCert(s.count, now, rnd);
       s.certs.push(cert);
       s.pending.push(cert.date);                               // celebrate the next time the app is on screen (keyed by date: the same day-count can be earned twice)
     }
@@ -149,6 +213,100 @@
   function currentStreak(prev, now){
     const s = normStreak(prev);
     return s.lastDay >= dayIndex(now || Date.now()) - 1 ? s.count : 0;
+  }
+
+  // ---- restoring a broken streak ----
+  // What can be restored right now? null when nothing.
+  //   merge:false  the streak is broken and has not been started again  -> the missed days are filled in
+  //   merge:true   a new streak was started after the break              -> missed days are filled and old + new are joined
+  function getRepair(prev, now){
+    const s = normStreak(prev);
+    now = now || Date.now();
+    const today = dayIndex(now);
+    let r = null;
+    if(s.count > 0 && s.lastDay >= 0 && s.lastDay < today - 1)
+      r = {count: s.count, lastDay: s.lastDay, resumedDay: today, merge: false};
+    else if(s.repair && s.repair.lastDay >= 0 && s.lastDay >= s.repair.resumedDay)
+      r = {count: s.repair.count, lastDay: s.repair.lastDay, resumedDay: s.repair.resumedDay, merge: true};
+    if(!r) return null;
+    r.missed = r.resumedDay - 1 - r.lastDay;                  // days to fill = restores it costs
+    r.deadline = repairDeadline(r.lastDay);
+    if(r.missed < 1 || now >= r.deadline) return null;
+    r.left = r.deadline - now;                                // ms left to restore
+    return r;
+  }
+  function restoresLeft(s, now){
+    return s.restores.month === monthKey(now) ? Math.max(0, RESTORES_PER_MONTH - s.restores.used) : RESTORES_PER_MONTH;
+  }
+  function clockLooksWrong(s, now){ return s.lastAt > now + 10 * 60 * 1000; }   // the device clock was set back
+  // {repair, quota, max, can, reason}  reason: '' | 'quota' | 'clock'
+  function restoreInfo(prev, now){
+    now = now || Date.now();
+    const s = normStreak(prev);
+    const repair = getRepair(s, now), quota = restoresLeft(s, now);
+    let reason = '';
+    if(repair){
+      if(clockLooksWrong(s, now)) reason = 'clock';
+      else if(repair.missed > quota) reason = 'quota';
+    }
+    return {repair, quota, max: RESTORES_PER_MONTH, can: !!repair && !reason, reason};
+  }
+  // everything the UI needs about the streak at this moment
+  function streakStatus(prev, now){
+    now = now || Date.now();
+    const s = normStreak(prev);
+    const count = currentStreak(s, now), readToday = s.lastDay === dayIndex(now);
+    return Object.assign({count, best: s.best, readToday, atRisk: count > 0 && !readToday}, restoreInfo(s, now));
+  }
+  // use restores to fill the missed days. Returns {ok, streak, restored?, merged?, cert?} or {ok:false, reason, streak}
+  // The restored days only keep the streak alive: they are not added to the count, so they never earn a certificate by themselves.
+  function restoreStreak(prev, now, rnd){
+    now = now || Date.now();
+    const s = normStreak(prev), info = restoreInfo(s, now);
+    if(!info.can) return {ok: false, reason: info.repair ? info.reason : 'none', streak: s};
+    const r = info.repair, today = dayIndex(now), mk = monthKey(now);
+    if(s.restores.month !== mk) s.restores = {month: mk, used: 0};
+    s.restores.used += r.missed;
+    for(let i = 1; i <= r.missed; i++){
+      const d = r.lastDay + i;
+      if(!s.saved.includes(d)) s.saved.push(d);
+      addDay(s, d, today);
+    }
+    let cert = null;
+    if(r.merge){
+      const before = s.count;
+      s.count = r.count + before;                             // old streak + the days read since
+      s.repair = null;
+      const reached = Math.floor(s.count / STREAK_STEP) * STREAK_STEP;
+      if(reached > 0 && reached > Math.floor(before / STREAK_STEP) * STREAK_STEP){
+        cert = makeCert(reached, now, rnd);
+        s.certs.push(cert); s.pending.push(cert.date);
+      }
+    } else {
+      s.lastDay = r.lastDay + r.missed;                       // = yesterday: the streak is alive again
+    }
+    s.best = Math.max(s.best, s.count);
+    s.lastAt = now;
+    return {ok: true, streak: s, restored: r.missed, merged: r.merge, cert};
+  }
+  // calendar cells for the last `weeks` weeks (Sunday first, ends with the current week)
+  // state: read | saved | today (not read yet) | missed | none (before the first reading day) | future
+  function calendarDays(prev, now, weeks){
+    const s = normStreak(prev);
+    now = now || Date.now(); weeks = weeks || 5;
+    const today = dayIndex(now), start = today - new Date(now).getDay() - (weeks - 1) * 7;
+    const read = new Set(s.days), saved = new Set(s.saved), first = s.days.length ? s.days[0] : Infinity;
+    const cells = [];
+    for(let d = start; d < start + weeks * 7; d++){
+      const state = d > today ? 'future' : saved.has(d) ? 'saved' : read.has(d) ? 'read'
+        : d === today ? 'today' : d > first ? 'missed' : 'none';
+      cells.push({day: d, dom: new Date(dayStart(d)).getDate(), state, today: d === today});
+    }
+    return cells;
+  }
+
+  function randomRestoreMessage(rnd){
+    return RESTORE_MESSAGES[Math.floor((rnd || Math.random)() * RESTORE_MESSAGES.length)];
   }
 
   function randomLaterReply(rnd){
@@ -185,10 +343,11 @@
   }
 
   root.ManhwaRec = {
-    RECOMMEND_LABEL, GREETINGS, STATUSES, LATER_REPLIES, STREAK_STEP, STREAK_MESSAGES,
-    REC_INTERVAL_MS, QUIET_FROM, QUIET_TO,
-    randomGreeting, randomLaterReply, openedMap, scoreManhwa, pickRecommendation, pickSurprise,
-    dayIndex, normStreak, advanceStreak, currentStreak,
+    RECOMMEND_LABEL, GREETINGS, STATUSES, LATER_REPLIES, STREAK_STEP, STREAK_MESSAGES, RESTORE_MESSAGES,
+    RESTORES_PER_MONTH, RESTORE_WINDOW_DAYS, REC_INTERVAL_MS, QUIET_FROM, QUIET_TO,
+    randomGreeting, randomLaterReply, randomRestoreMessage, openedMap, scoreManhwa, pickRecommendation, pickSurprise,
+    dayIndex, dayStart, monthKey, normStreak, advanceStreak, currentStreak,
+    getRepair, restoreInfo, streakStatus, restoreStreak, calendarDays,
     inQuietHours, isDue, buildNotification
   };
 })(typeof self !== 'undefined' ? self : window);
