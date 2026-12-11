@@ -1,7 +1,10 @@
 <!DOCTYPE html>
+<!-- Single-page shell: every page is a <section class="page"> switched by showPage() in script.js. Notes for maintainers are at the
+     top of script.js. Privacy mode: the tiny inline script below sets <html class="privacy"> before the first paint (no flash). -->
 <html lang="th">
 <head>
 <meta charset="UTF-8" />
+<script>try{if(localStorage.getItem('manhwa_privacy')==='1')document.documentElement.classList.add('privacy')}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#ffd6e1" />
 <title>만화 — Manhwa Library</title>
@@ -69,6 +72,10 @@
       <button class="streak-chip" id="streakChip" aria-label="สตรีคการอ่าน">
         <svg viewBox="0 0 24 24" class="fire-mini"><path d="M12 2.5c.6 3.2-1.2 4.8-2.8 6.9C7.6 11.5 6.5 13.2 6.5 15.4a5.5 5.5 0 0 0 11 0c0-2.1-.9-3.6-2.1-4.9-.3 1.6-1 2.6-2.2 3.1.6-3.4-.1-8.1-1.2-11.1z" fill="currentColor"/></svg>
         <span id="streakText">0 วัน</span>
+      </button>
+      <button class="privacy-btn" id="btnPrivacy" aria-pressed="false" aria-label="ซ่อนปก" title="ซ่อนปก">
+        <svg viewBox="0 0 24 24" class="eye"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="2" fill="none"/></svg>
+        <svg viewBox="0 0 24 24" class="eye-off"><path d="M3 3l18 18M10.6 5.1A9.7 9.7 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.7C3.9 8.5 2 12 2 12s3.6 7 10 7c1.7 0 3.2-.4 4.5-1M9.9 9.9a3 3 0 0 0 4.2 4.2" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
       </button>
       <button class="surprise-btn" id="btnSurprise">
         <svg viewBox="0 0 24 24" class="ic"><rect x="4" y="4" width="16" height="16" rx="4" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="9" cy="9" r="1.4" fill="currentColor"/><circle cx="15" cy="15" r="1.4" fill="currentColor"/><circle cx="15" cy="9" r="1.4" fill="currentColor"/><circle cx="9" cy="15" r="1.4" fill="currentColor"/></svg>
@@ -181,6 +188,10 @@
       <button class="more-item" data-action="streak">
         <span class="more-ic"><svg viewBox="0 0 24 24"><path d="M12 2.5c.6 3.2-1.2 4.8-2.8 6.9C7.6 11.5 6.5 13.2 6.5 15.4a5.5 5.5 0 0 0 11 0c0-2.1-.9-3.6-2.1-4.9-.3 1.6-1 2.6-2.2 3.1.6-3.4-.1-8.1-1.2-11.1z" fill="currentColor"/></svg></span>
         <div><b>สตรีคการอ่าน &amp; เกียรติบัตร</b><small>อ่านต่อเนื่องครบ 25 วัน รับเกียรติบัตรจากแฟนสาว</small></div>
+      </button>
+      <button class="more-item" data-action="privacy">
+        <span class="more-ic"><svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="2" fill="none"/></svg></span>
+        <div><b>โหมดซ่อนปก</b><small id="privacyState">ปิดอยู่ — แตะเพื่อเบลอปกทั้งแอป</small></div>
       </button>
       <button class="more-item" data-action="stats">
         <span class="more-ic"><svg viewBox="0 0 24 24"><path d="M5 20V11M12 20V5M19 20v-7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" fill="none"/></svg></span>

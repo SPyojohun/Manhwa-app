@@ -1,17 +1,42 @@
 /* ===========================================================
-   Update notes ("มีอะไรใหม่")
-   Newest first. Written like texts from a girl, grouped by category so it is easy to read.
+   updates.js — the change log ("มีอะไรใหม่") AND the single source of truth for the app version.
+   script.js reads the version from here (APP_VERSION) and sw.js imports this file to name its cache ('manhwa-v' + version),
+   so a release = add one entry at the TOP of UPDATES. Nothing else needs its number edited.
 
-   To add a new update: put a new object at the TOP of UPDATES with a new `id`.
-   - The pop-up in the app shows UPDATES[0] once, the first time the app is opened after that update.
-   - อื่นๆ → "มีอะไรใหม่" lists every entry (newest open, older ones folded).
-   Entry:   { id, version, date?: 'YYYY-MM-DD', title, intro, sections: [ { icon, title, items: [text, ...] } ] }
-   Plain text only (it is escaped when shown).
+   VERSION RULES  (x.y.z)
+     x  +1     a release with MORE THAN ONE new function / feature            7.3.0 -> 8.0.0
+     y  +0.1   a release with ONE new function, or a few small additions      7.2.0 -> 7.3.0
+     z  +0.0.1 bug fixes and tiny tweaks, no new function                     7.3.0 -> 7.3.1
+     When x or y goes up, the parts after it reset to 0.  (Older entries v4–v7 were renumbered to three parts.)
+
+   ENTRY:  { id: 'v' + version, version, date?: 'YYYY-MM-DD', title, intro, sections: [ { icon, title, items: [text, ...] } ] }
+   - Newest first. Written like texts from a girl ("เธอ/ฉัน/น้า"), grouped by category so it is easy to read. Plain text only.
+   - The pop-up in the app shows UPDATES[0] once, the first time the app is opened after it (the id is remembered in IndexedDB
+     key 'seen_update'). อื่นๆ → "มีอะไรใหม่" lists every entry (newest open, older ones folded).
+   - Also append a section to README.txt (developer history) and keep sw.js ASSETS / index.html <script> / script.js forceUpdate()
+     in step if a new file was added.
 =========================================================== */
 (function(root){
   const UPDATES = [
     {
-      id: 'v7.2', version: '7.2', date: '2026-12-11',
+      id: 'v7.3.0', version: '7.3.0', date: '2026-12-11',
+      title: 'โหมดซ่อนปกมาแล้วน้า 🙈',
+      intro: 'ไว้เปิดอ่านตอนอยู่ข้างนอก ไม่ต้องกลัวใครแอบมองปกเลย~ 💕',
+      sections: [
+        { icon: '🙈', title: 'โหมดซ่อนปก', items: [
+          'กดปุ่มรูปตาที่หน้าหลัก (ข้างๆ สตรีค) ปุ่มเดียว รูปปกทั้งแอปจะเบลอทันที กดอีกทีก็กลับมาปกติ',
+          'จะเปิดแอปครั้งหน้าก็ยังซ่อนอยู่นะ ฉันจำให้ ไม่มีแวบเห็นปกก่อนเบลอด้วย',
+          'แจ้งเตือนที่ฉันส่งมาแนะนำเรื่อง จะไม่แนบรูปปกใหญ่ๆ ขึ้นหน้าจอล็อกตอนเปิดโหมดนี้ 🔒',
+          'เปิด/ปิดได้ที่ อื่นๆ → "โหมดซ่อนปก" เหมือนกัน'
+        ]},
+        { icon: '🛠️', title: 'เบื้องหลัง', items: [
+          'เปลี่ยนเลขเวอร์ชันเป็น 3 ตัวเลขแล้วน้า (ของใหม่หลายอย่าง +1 / ของใหม่ชิ้นเดียวหรือเล็กๆ +0.1 / แก้บั๊ก +0.0.1)',
+          'ฉันใส่โน้ตอธิบายวิธีทำงานของแอปไว้ในโค้ดแล้ว เผื่อวันหลังให้ AI ตัวอื่นมาช่วยต่อจะได้เข้าใจเร็ว'
+        ]}
+      ]
+    },
+    {
+      id: 'v7.2.0', version: '7.2.0', date: '2026-12-11',
       title: 'ของใหม่ 5 อย่างมาแล้วน้า 💞',
       intro: 'รอบนี้ฉันทำมาเยอะเลยนะ~ แยกเป็นหมวดให้แล้ว อ่านทีละหมวดได้เลย 🌷',
       sections: [
@@ -52,7 +77,7 @@
       ]
     },
     {
-      id: 'v7.1', version: '7.1', date: '2026-12-11',
+      id: 'v7.1.0', version: '7.1.0', date: '2026-12-11',
       title: 'จัดให้เรียบร้อยอีกนิดน้า 🌷',
       intro: 'เธอบอกมา ฉันก็แก้ให้แล้วนะ~ รอบนี้แก้นิดเดียวแต่ใช้งานง่ายขึ้นเยอะเลย 💕',
       sections: [
@@ -67,7 +92,7 @@
       ]
     },
     {
-      id: 'v7', version: '7', date: '2026-12-10',
+      id: 'v7.0.0', version: '7.0.0', date: '2026-12-10',
       title: 'ของใหม่จากฉันมาแล้วน้า 💕',
       intro: 'เธอออ ฉันแอบทำของใหม่มาให้เพียบเลยนะ 🥺 อ่านแป๊บนึงน้า ฉันแยกเป็นหมวดๆ ไว้ให้แล้ว จะได้ไม่งง~',
       sections: [
@@ -104,7 +129,7 @@
       ]
     },
     {
-      id: 'v6', version: '6',
+      id: 'v6.0.0', version: '6.0.0',
       title: 'สตรีค สถานะ และสุ่มเรื่อง',
       intro: 'อันนี้ของเวอร์ชันก่อนหน้านะ เผื่อเธออยากกลับมาอ่านอีกรอบ~',
       sections: [
@@ -123,7 +148,7 @@
       ]
     },
     {
-      id: 'v5', version: '5',
+      id: 'v5.0.0', version: '5.0.0',
       title: 'แจ้งเตือนมังฮวาแนะนำ',
       intro: 'ของเก่าที่ฉันตั้งใจทำให้เธอเลยนะ~',
       sections: [
@@ -137,7 +162,7 @@
       ]
     },
     {
-      id: 'v4', version: '4',
+      id: 'v4.0.0', version: '4.0.0',
       title: 'ปักหมุด ตอนที่ และแชร์ QR',
       intro: 'ตอนเริ่มต้นของเรานั่นเอง~ 🌷',
       sections: [
@@ -153,5 +178,5 @@
     }
   ];
 
-  root.ManhwaUpdates = { UPDATES, latest: UPDATES[0] };
+  root.ManhwaUpdates = { UPDATES, latest: UPDATES[0], VERSION: UPDATES[0].version };
 })(typeof self !== 'undefined' ? self : window);

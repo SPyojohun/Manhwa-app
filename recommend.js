@@ -1,7 +1,18 @@
 /* ===========================================================
-   Recommended-manhwa message
-   Shared by the page (script.js) and the service worker (sw.js),
-   so it must not touch the DOM.
+   recommend.js — the app's PURE logic (no DOM, no storage), shared by the page (script.js) AND the service worker (sw.js).
+   Anything that must behave the same in both places lives here, and it is the part that can be unit-tested in plain Node
+   (set globalThis.self = globalThis, TZ=Asia/Bangkok, then require it and use self.ManhwaRec).
+
+   What is inside:
+   - recommendation: greetings, scoring / picking a manhwa, notification text, 4-hour + quiet-hours rule
+   - streak:  advanceStreak / currentStreak (a "day" = local calendar day index, rolls at local 00:00)
+              restoreStreak / getRepair / restoreInfo (48 h window after the first missed day ends, 4 restores per calendar
+              month, cost = number of missed days, restored days keep the streak alive but do NOT add to the count)
+              calendarDays (35-cell calendar), streakStatus (everything the UI needs in one object)
+   - weekly stats: addReadLog / seedReadLog / weekStats (week starts Sunday)
+   - evening reminder: eveningDue / buildEveningNotification
+   Rules for editing: keep every function pure (state in -> new state out, never mutate the argument; normStreak copies),
+   keep saved shapes backward compatible (normStreak fills missing fields), and keep it free of window/document.
 
    One message = greeting  →  "แนะนำสำหรับคุณ"  →  cover  →  "Name"
 =========================================================== */
@@ -402,7 +413,8 @@
   }
 
   // arguments for registration.showNotification(title, options)
-  function buildNotification(m, greeting){
+  // opts.hideCover: privacy mode is on -> leave the cover out of the notification (the big image would show on the lock screen)
+  function buildNotification(m, greeting, opts){
     greeting = greeting || randomGreeting();
     const options = {
       body: RECOMMEND_LABEL + '\n“' + m.title + '”',
@@ -416,7 +428,7 @@
         { action: 'later', title: 'ไว้ก่อนน้า 🥺' }
       ]
     };
-    if(m.img) options.image = m.img;           // the cover
+    if(m.img && !(opts && opts.hideCover)) options.image = m.img;           // the cover
     return { title: greeting, options };
   }
 

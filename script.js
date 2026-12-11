@@ -1,10 +1,62 @@
 /* ===========================================================
-   만화 — Manhwa Library
-   - IndexedDB persistence (resists cache clearing)
-   - JSON Export/Import for backup
-   - PWA installable
-   - Share system (serverless: items are packed into a link, shown as a
-     QR code that expires after 1 hour)
+   만화 — Manhwa Library          NOTES FOR THE NEXT AI / MAINTAINER (read this first)
+   ===========================================================
+   WHAT IT IS
+   An installable PWA, plain HTML/CSS/JS: no framework, no build step, no server (static hosting, e.g. GitHub Pages).
+   A personal manhwa library (library, collections, heroines, history, share-by-QR-link, JSON backup) plus "girlfriend"
+   companion features (recommendations, reading streak + certificates, reminders). UI language is Thai. User-facing text is
+   written like texts from a girlfriend ("เธอ / ฉัน / น้า / 🥺💕") — keep that voice when adding text.
+
+   FILES
+   index.html     shell + all pages (sections switched by showPage)      style.css   all styles (map at the top of the file)
+   script.js      ALL UI and state (this file)                            qr.js       QR encoder (no library)
+   recommend.js   PURE logic shared with the service worker (no DOM!)     sw.js       offline shell + background notifications
+   updates.js     change log AND the single source of the app version     manifest.json, icons/, README.txt (developer history)
+   Load order in index.html: qr.js, recommend.js, updates.js, script.js (script.js last). sw.js imports recommend.js + updates.js.
+
+   STORAGE  (IndexedDB db 'manhwa_library', object store 'kv'; helpers dbGet/dbSet — one cached connection, do not reopen per call)
+   state_v1 library {manhwa, collections, heroines, history}    streak_v1 streak + restore quota + calendar days
+   rec_prefs recommendations on/off + lastAt/lastId              evening_prefs evening reminder {enabled,hour,minute,lastDay}
+   readlog_v1 per-day open counts (weekly stats)                 goal_prefs weekly goal   backup_meta last backup / reminder times
+   seen_update last update pop-up shown                          ui_prefs device UI flags (privacy mode)
+   Backup JSON = state + streak + readLog + goal (device-only prefs are not in it). localStorage is for tiny flags only.
+   sw.js reads some of these keys directly, so keep saved shapes backward compatible (normalize on load, see normStreak).
+
+   HOW STATE WORKS
+   - `state` is one object. Mutate it, then saveState() (debounced; flushState() runs when the app is hidden). Never write to
+     IndexedDB directly for library data. Redraw with renderManhwa() / refreshViews() / refreshAll().
+   - Destructive actions: confirmDelete() then withUndo() (snapshot + "เลิกทำ" bar for 6 s; refused if anything else changed).
+   - A "day" is the LOCAL calendar day (ManhwaRec.dayIndex). Streak, today's list, restore countdown and reminders all roll at
+     local 00:00: checkDay() runs on a timer set for midnight + every minute + on focus/visibility.
+
+   STREAK RULES (implemented in recommend.js)
+   Reading = opening a manhwa with openManhwa(). Streak lives if you read yesterday (today is a grace day). Broken streak can be
+   restored within 48 h after the first missed day ends, max 4 restores per calendar month, cost = number of missed days,
+   restored days keep it alive but do not add to the count. Every 25 days = a certificate.
+
+   THINGS ON TOP OF THE PAGE (z-index): #modal 100 · recommendation window .rec-win 155 · floating card .mc-backdrop 160 ·
+   toast 200 · undo bar 205 · certificate 300 · update pop-up 310. Small reminders ("banners": restore / evening / backup) go
+   through showBanner(): ONE at a time, never over the windows above (bannerBusy), priority restore > evening > backup, and a
+   banner pushed away "un-marks" itself so it returns later. The recommendation window always wins (dropBanners()).
+   Tapping a manhwa in Pinned / Today / search / recommendation opens the floating card (showManhwaCard) — it never opens the
+   link by itself; the link opens only from the card's "เปิด" button.
+
+   GOTCHAS LEARNED THE HARD WAY
+   - Touch screens: never autofocus an input on open (it pops the keyboard). Use matchMedia('(pointer:fine)') for the desktop-only focus.
+   - The `hidden` attribute loses to any `display:` rule — add `X[hidden]{display:none}` when styling a toggled element.
+   - Backdrops animate opacity only (a translate leaves a gap at the screen edge where taps fall through).
+   - No server exists: nothing can be pushed to users. Notifications are scheduled on the user's own device (Periodic Sync, Chrome/Edge
+     Android, installed app, best effort, never exact) — say so in the UI.
+   - Don't use :has() in CSS (older WebViews). Keep code comments in English, UI text in Thai.
+
+   HOW IT WAS VERIFIED (no test files ship in the zip)
+   node --check on every .js; unit tests of recommend.js in Node (TZ=Asia/Bangkok); Playwright against `python3 -m http.server`
+   with page.clock for fake dates (midnight rollover, 48 h window, 7-day reminders) and phone emulation (has_touch/is_mobile);
+   the service worker is tested by feeding it hand-built events.
+
+   VERSIONING (full rules + release steps are in the header of updates.js)
+   x.y.z — MORE THAN ONE new function: x+1 · one new function / small additions: y+0.1 · bug fixes / tiny tweaks: z+0.0.1.
+   Release = new entry on top of UPDATES in updates.js (+ README.txt history). APP_VERSION and the cache name follow automatically.
 =========================================================== */
 
 /* -------------------- Audio (click sound) -------------------- */
@@ -948,6 +1000,7 @@ document.querySelectorAll('.more-item').forEach(it=>{
     else if(a==='import') $('#importFile').click();
     else if(a==='receive') openReceiveModal();
     else if(a==='streak') openStreakModal();
+    else if(a==='privacy') setPrivacy(!uiPrefs.privacy);
     else if(a==='stats') openStatsModal();
     else if(a==='evening') openEveningModal();
     else if(a==='rec-toggle') toggleRecommend();
@@ -1955,7 +2008,7 @@ function openReceiveModal(){
 }
 
 /* -------------------- PWA service worker -------------------- */
-const APP_VERSION = '7.2';   // keep in step with CACHE in sw.js (manhwa-v7.2)
+const APP_VERSION = ManhwaUpdates.VERSION;   // from updates.js (also names the service-worker cache) — never hard-code it here
 $('#appVersion').textContent = 'เวอร์ชัน ' + APP_VERSION + ' · แตะเพื่อดึงเวอร์ชันล่าสุด';
 
 if('serviceWorker' in navigator){
@@ -2158,7 +2211,7 @@ setInterval(maybeShowRec, 60*1000);   // app left open: still pick up the 4-hour
 
 // system notification (used for "send a sample")
 async function sendRecNotification(m){
-  const n = ManhwaRec.buildNotification(m);
+  const n = ManhwaRec.buildNotification(m, undefined, {hideCover: !!uiPrefs.privacy});
   const reg = ('serviceWorker' in navigator) ? await navigator.serviceWorker.ready : null;
   const show = o => { if(reg) return reg.showNotification(n.title, o); const p = {...o}; delete p.actions; return new Notification(n.title, p); };
   try{ await show(n.options); }
@@ -2255,6 +2308,30 @@ function openRecommendSettings(){
 }
 
 /* -------------------- Surprise me -------------------- */
+/* -------------------- Privacy mode (hide covers) -------------------- */
+// <html class="privacy"> blurs every cover image (pure CSS). The flag lives in IndexedDB ('ui_prefs', so the service worker can
+// leave the cover out of notifications) and is mirrored in localStorage so index.html can set the class before the first paint.
+let uiPrefs = {privacy: false};
+function applyPrivacy(){
+  const on = !!uiPrefs.privacy;
+  document.documentElement.classList.toggle('privacy', on);
+  try{ localStorage.setItem('manhwa_privacy', on ? '1' : '0'); }catch(_){}
+  const b = $('#btnPrivacy'); if(b){ b.setAttribute('aria-pressed', String(on)); b.title = on ? 'โชว์ปก' : 'ซ่อนปก'; }
+  const st = $('#privacyState'); if(st) st.textContent = on ? 'เปิดอยู่ — ปกถูกเบลอ (แตะเพื่อปิด)' : 'ปิดอยู่ — แตะเพื่อเบลอปกทั้งแอป';
+}
+async function loadUiPrefs(){
+  try{ uiPrefs = {...uiPrefs, ...((await dbGet('ui_prefs')) || {})}; }catch(_){}
+  applyPrivacy();
+}
+function setPrivacy(on){
+  uiPrefs.privacy = !!on;
+  applyPrivacy();
+  dbSet('ui_prefs', uiPrefs).catch(()=>{});
+  toast(on ? 'ซ่อนปกให้แล้วน้า 🙈' : 'โชว์ปกแล้วน้า 👀');
+  Sound.click();
+}
+$('#btnPrivacy').addEventListener('click', ()=> setPrivacy(!uiPrefs.privacy));
+
 function surpriseMe(){
   const m = ManhwaRec.pickSurprise(state.manhwa, null, Math.random, state.history);
   if(!m){ toast('ยังไม่มีเรื่องให้สุ่ม'); Sound.warn(); return; }
@@ -2830,6 +2907,7 @@ function afterIntro(){
   await loadRecPrefs();
   await loadStreak();
   await loadSeenUpdate();
+  await loadUiPrefs();
   await loadEvening();
   await loadBackupMeta();
   await loadReadLog();

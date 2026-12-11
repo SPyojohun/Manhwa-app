@@ -1,8 +1,17 @@
-/* Manhwa Library — Service Worker (offline shell)
-   Strategy: NETWORK-FIRST for the app's own files (so a new deploy shows up right away),
-   falling back to the cache only when offline. Bump CACHE when you want old caches purged. */
-const CACHE = 'manhwa-v7.2';  // v7.2: undo for deletes, backup reminder, weekly stats + goal, evening reminder
-importScripts('recommend.js');
+/* Manhwa Library — Service Worker
+   What it does:
+   1. Offline shell. NETWORK-FIRST for the app's own files (a new deploy shows up right away), cache only when offline.
+   2. Background notifications from Periodic Sync (Chrome/Edge on Android, installed app only; the browser decides WHEN it wakes
+      us, so this is best effort): the 4-hourly recommendation (sendRecommendation) and the evening "not read today" reminder
+      (sendEvening). Both read IndexedDB directly (same db/keys as script.js: idbGet below) and never notify while a window
+      of the app is visible (the page shows its own banner/window instead).
+   3. Notification clicks: tapping a recommendation opens the app WITH the recommendation window (never the manhwa link);
+      "ไว้ก่อนน้า" sends a cute reply.
+   Shared code: importScripts('recommend.js', 'updates.js') — recommend.js = pure logic, updates.js = version + change log.
+   The cache is named after the app version, so a release (new entry at the top of updates.js) renames the cache and purges old ones.
+   No server exists: nothing can be pushed to users, only scheduled on their own device. */
+importScripts('recommend.js', 'updates.js');
+const CACHE = 'manhwa-v' + self.ManhwaUpdates.VERSION;     // e.g. manhwa-v7.3.0 — edit updates.js, not this line
 const ASSETS = [
   './',
   './index.html',
@@ -98,7 +107,8 @@ async function sendRecommendation(){
   const st = await idbGet('state_v1');
   const m = ManhwaRec.pickRecommendation((st && st.manhwa) || [], prefs.lastId, Math.random, st && st.history);
   if(!m) return;
-  const n = ManhwaRec.buildNotification(m);
+  const ui = (await idbGet('ui_prefs')) || {};                     // privacy mode: no cover image on the lock screen
+  const n = ManhwaRec.buildNotification(m, undefined, {hideCover: !!ui.privacy});
   try{ await self.registration.showNotification(n.title, n.options); }
   catch(_){ delete n.options.image; await self.registration.showNotification(n.title, n.options); }
   await idbSet('rec_prefs', Object.assign({}, prefs, {lastAt: Date.now(), lastId: m.id}));

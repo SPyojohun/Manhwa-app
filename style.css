@@ -1,3 +1,11 @@
+/* ===========================================================
+   style.css — map (search for the "=====" banners)
+   Tokens (colours / radius, pink theme) -> top deco -> pages & bottom nav -> cards/grid -> modal & forms -> today/pinned rows ->
+   streak / status / recommendation -> v7 floating card, restore, update notes -> v7.2 undo, banners, stats -> v7.3 privacy mode.
+   Layer order (z-index): modal 100 · rec window 155 · floating card 160 · toast 200 · undo bar 205 · certificate 300 · update pop-up 310.
+   Rules: use the --pink-* / --ink* tokens, not raw colours; `[hidden]` loses to any display: rule, so add X[hidden]{display:none};
+   backdrops animate opacity only (mcFade); avoid :has().
+=========================================================== */
 /* =============== Tokens =============== */
 :root{
   --pink-50:#fff5f8;
@@ -1223,3 +1231,18 @@ body.selecting .lib-bar{display:none;}
 .wk-goal.on{background:linear-gradient(135deg,var(--pink-400),var(--pink-500));color:#fff;border-color:transparent;}
 .wk-goal:active{transform:scale(.94);}
 @media(prefers-reduced-motion:reduce){.undo-bar{animation:none;}}
+
+/* ===========================================================
+   v7.3 — privacy mode: <html class="privacy"> (set by index.html's inline script / setPrivacy in script.js) blurs every cover
+=========================================================== */
+.privacy-btn{
+  display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;margin:0 auto 0 0;
+  border-radius:50%;background:#fff;border:1.5px solid var(--border);color:var(--ink-soft);box-shadow:var(--shadow);
+}
+.privacy-btn svg{width:18px;height:18px;}
+.privacy-btn .eye-off{display:none;}
+.privacy-btn:active{transform:scale(.92);}
+html.privacy .privacy-btn{background:linear-gradient(135deg,var(--pink-400),var(--pink-500));border-color:transparent;color:#fff;}
+html.privacy .privacy-btn .eye{display:none;}
+html.privacy .privacy-btn .eye-off{display:block;}
+html.privacy img{filter:blur(16px) saturate(.8);}
