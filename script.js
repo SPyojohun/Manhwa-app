@@ -19,6 +19,7 @@
    rec_prefs recommendations on/off + lastAt/lastId              evening_prefs evening reminder {enabled,hour,minute,lastDay}
    readlog_v1 per-day open counts (weekly stats)                 goal_prefs weekly goal   backup_meta last backup / reminder times
    seen_update last update pop-up shown                          ui_prefs device UI flags (privacy mode)
+   swipe_v1 today's "อ่านไหม?" deck {day, ids, idx, ans}          (not in the backup: it is rebuilt every day)
    Backup JSON = state + streak + readLog + goal (device-only prefs are not in it). localStorage is for tiny flags only.
    sw.js reads some of these keys directly, so keep saved shapes backward compatible (normalize on load, see normStreak).
 
@@ -34,12 +35,12 @@
    restored within 48 h after the first missed day ends, max 4 restores per calendar month, cost = number of missed days,
    restored days keep it alive but do not add to the count. Every 25 days = a certificate.
 
-   THINGS ON TOP OF THE PAGE (z-index): #modal 100 · recommendation window .rec-win 155 · floating card .mc-backdrop 160 ·
+   THINGS ON TOP OF THE PAGE (z-index): swipe deck #swipeView 90 (below #modal on purpose) · #modal 100 · recommendation window .rec-win 155 · floating card .mc-backdrop 160 ·
    toast 200 · undo bar 205 · certificate 300 · update pop-up 310. Small reminders ("banners": restore / evening / backup) go
    through showBanner(): ONE at a time, never over the windows above (bannerBusy), priority restore > evening > backup, and a
    banner pushed away "un-marks" itself so it returns later. The recommendation window always wins (dropBanners()).
-   Tapping a manhwa in Pinned / Today / search / recommendation opens the floating card (showManhwaCard) — it never opens the
-   link by itself; the link opens only from the card's "เปิด" button.
+   Tapping a manhwa in Pinned / Today / search / recommendation, or swiping right in the daily "อ่านไหม?" deck, opens the floating
+   card (showManhwaCard) — it never opens the link by itself; the link opens only from the card's "เปิด" button.
 
    GOTCHAS LEARNED THE HARD WAY
    - Touch screens: never autofocus an input on open (it pops the keyboard). Use matchMedia('(pointer:fine)') for the desktop-only focus.
@@ -47,6 +48,9 @@
    - Backdrops animate opacity only (a translate leaves a gap at the screen edge where taps fall through).
    - No server exists: nothing can be pushed to users. Notifications are scheduled on the user's own device (Periodic Sync, Chrome/Edge
      Android, installed app, best effort, never exact) — say so in the UI.
+   - Privacy mode swaps covers for the "no cover" look in pure CSS (end of style.css). A cover box with NO image must wrap its
+     placeholder text in <span class="ph"> (see placeholderImg) — privacy mode hides .ph and draws the text itself, otherwise it doubles.
+     A new kind of cover box must be added to the three selector groups in that CSS block.
    - Don't use :has() in CSS (older WebViews). Keep code comments in English, UI text in Thai.
 
    HOW IT WAS VERIFIED (no test files ship in the zip)
@@ -207,7 +211,7 @@ async function compressImage(file, maxW=600, quality=0.82){
 
 function placeholderImg(){
   // returns a markup snippet for placeholder (Korean text)
-  return `<span style="font-family:'Noto Sans KR',sans-serif;font-weight:900;">만화</span>`;
+  return `<span class="ph" style="font-family:'Noto Sans KR',sans-serif;font-weight:900;">만화</span>`;    // class ph: hidden by privacy mode
 }
 
 /* -------------------- Card renderers -------------------- */
@@ -401,6 +405,7 @@ function renderManhwa(){
   renderPinned();
   renderStatusFilter();
   $('#libBar').hidden = selectMode || state.manhwa.length===0;
+  renderSwipeEntry();
   renderStreakChip();
   if(state.manhwa.length===0){
     if(selectMode){ selectMode=false; selectedIds.clear(); document.body.classList.remove('selecting'); $('#selectBar').hidden=true; $('#btnQuickAdd').hidden=false; }
@@ -682,7 +687,7 @@ function openManhwaForm(id){
     <div class="field">
       <label>รูปปก <small>(ไม่บังคับ — ถ้าไม่ใส่ จะใช้รูป "만화")</small></label>
       <div class="img-picker">
-        <div class="img-preview" id="f_imgPreview">${imgData? `<img src="${imgData}">`:'만화'}</div>
+        <div class="img-preview" id="f_imgPreview">${imgData? `<img src="${imgData}">`:'<span class="ph">만화</span>'}</div>
         <div class="img-pick-btns">
           <button type="button" class="btn-ghost" id="f_pickImg">เลือกรูป</button>
           <button type="button" class="btn-ghost" id="f_clearImg">ล้างรูป</button>
@@ -709,7 +714,7 @@ function openManhwaForm(id){
     $('#f_imgPreview').innerHTML = `<img src="${imgData}">`;
   });
   $('#f_clearImg').addEventListener('click', ()=>{
-    imgData=''; $('#f_imgPreview').innerHTML='만화';
+    imgData=''; $('#f_imgPreview').innerHTML='<span class="ph">만화</span>';
   });
   $('#f_save').addEventListener('click', ()=>{
     const title = $('#f_title').value.trim();
@@ -788,7 +793,7 @@ function openCollectionForm(id){
     <label class="pick-row${selected.has(m.id)?' on':''}">
       <input type="checkbox" class="pick-cb" data-mid="${m.id}" ${selected.has(m.id)?'checked':''}>
       <span class="pick-box" aria-hidden="true">${CHECK_SVG}</span>
-      <span class="pick-cover">${m.img?`<img src="${m.img}" alt="" loading="lazy">`:'만'}</span>
+      <span class="pick-cover">${m.img?`<img src="${m.img}" alt="" loading="lazy">`:'<span class="ph">만</span>'}</span>
       <span class="pick-name"><b>${escapeHTML(m.title)}</b>${Number.isInteger(m.ep)?`<small>ตอนที่ ${m.ep}</small>`:''}</span>
     </label>`).join('') || '<p style="padding:12px;color:var(--ink-soft);font-size:13px;">ยังไม่มีมังฮวา</p>';
 
@@ -799,7 +804,7 @@ function openCollectionForm(id){
       <textarea id="c_desc">${escapeHTML(editing?.desc||'')}</textarea></div>
     <div class="field"><label>รูป <small>(ไม่บังคับ)</small></label>
       <div class="img-picker">
-        <div class="img-preview" id="c_imgPreview">${imgData?`<img src="${imgData}">`:'만화'}</div>
+        <div class="img-preview" id="c_imgPreview">${imgData?`<img src="${imgData}">`:'<span class="ph">만화</span>'}</div>
         <div class="img-pick-btns">
           <button type="button" class="btn-ghost" id="c_pickImg">เลือกรูป</button>
           <button type="button" class="btn-ghost" id="c_clearImg">ล้างรูป</button>
@@ -830,7 +835,7 @@ function openCollectionForm(id){
     imgData = await compressImage(f);
     $('#c_imgPreview').innerHTML = `<img src="${imgData}">`;
   };
-  $('#c_clearImg').onclick = ()=>{ imgData=''; $('#c_imgPreview').innerHTML='만화'; };
+  $('#c_clearImg').onclick = ()=>{ imgData=''; $('#c_imgPreview').innerHTML='<span class="ph">만화</span>'; };
 
   const updatePickCount = ()=>{ $('#c_count').textContent = selected.size + '/' + state.manhwa.length; };
   updatePickCount();
@@ -884,7 +889,7 @@ function viewCollection(id){
 
 /* -------------------- Heroines -------------------- */
 function heroineCard(h){
-  const img = h.img ? `<img src="${h.img}" alt="${escapeHTML(h.name)}" loading="lazy">` : `<span style="font-family:'Noto Sans KR';font-weight:900;">여주</span>`;
+  const img = h.img ? `<img src="${h.img}" alt="${escapeHTML(h.name)}" loading="lazy">` : `<span class="ph" style="font-family:'Noto Sans KR';font-weight:900;">여주</span>`;
   return `
     <div class="card heroine" data-id="${h.id}">
       <div class="card-img">${img}</div>
@@ -928,7 +933,7 @@ function openHeroineForm(id){
       <textarea id="h_desc">${escapeHTML(editing?.desc||'')}</textarea></div>
     <div class="field"><label>รูป <small>(ไม่บังคับ)</small></label>
       <div class="img-picker">
-        <div class="img-preview" id="h_imgPreview" style="border-radius:50%;width:80px;height:80px;">${imgData?`<img src="${imgData}">`:'여주'}</div>
+        <div class="img-preview" id="h_imgPreview" style="border-radius:50%;width:80px;height:80px;">${imgData?`<img src="${imgData}">`:'<span class="ph">여주</span>'}</div>
         <div class="img-pick-btns">
           <button type="button" class="btn-ghost" id="h_pickImg">เลือกรูป</button>
           <button type="button" class="btn-ghost" id="h_clearImg">ล้างรูป</button>
@@ -947,7 +952,7 @@ function openHeroineForm(id){
     imgData = await compressImage(f, 400, 0.85);
     $('#h_imgPreview').innerHTML = `<img src="${imgData}">`;
   };
-  $('#h_clearImg').onclick = ()=>{ imgData=''; $('#h_imgPreview').innerHTML='여주'; };
+  $('#h_clearImg').onclick = ()=>{ imgData=''; $('#h_imgPreview').innerHTML='<span class="ph">여주</span>'; };
   $('#h_save').onclick = ()=>{
     const name = $('#h_name').value.trim();
     const desc = $('#h_desc').value.trim();
@@ -1001,6 +1006,7 @@ document.querySelectorAll('.more-item').forEach(it=>{
     else if(a==='receive') openReceiveModal();
     else if(a==='streak') openStreakModal();
     else if(a==='privacy') setPrivacy(!uiPrefs.privacy);
+    else if(a==='swipe') openSwipe();
     else if(a==='stats') openStatsModal();
     else if(a==='evening') openEveningModal();
     else if(a==='rec-toggle') toggleRecommend();
@@ -1019,7 +1025,7 @@ function openManageModal(){
   }
   const html = `<div class="manage-list">${state.manhwa.map(m=>`
     <div class="manage-row" data-id="${m.id}">
-      <div class="thumb">${m.img?`<img src="${m.img}">`:'만'}</div>
+      <div class="thumb">${m.img?`<img src="${m.img}">`:'<span class="ph">만</span>'}</div>
       <div class="info"><b>${escapeHTML(m.title)}</b><small>${escapeHTML(m.url)}</small></div>
       <div class="acts">
         <button data-act="edit" aria-label="แก้ไข"><svg viewBox="0 0 24 24"><path d="M4 20h4l10-10-4-4L4 16v4z" stroke="currentColor" stroke-width="2" fill="none"/></svg></button>
@@ -1065,7 +1071,7 @@ function openHistoryModal(){
       const d = new Date(h.openedAt);
       const time = d.toLocaleString('th-TH',{dateStyle:'medium',timeStyle:'short'});
       const m = state.manhwa.find(x=>x.id===h.manhwaId);
-      const thumb = `<div class="thumb">${m?.img?`<img src="${m.img}">`:'만'}</div>`;
+      const thumb = `<div class="thumb">${m?.img?`<img src="${m.img}">`:'<span class="ph">만</span>'}</div>`;
       const info = `<div class="info"><b>${escapeHTML(h.title)}</b><small>${time}</small></div>`;
       if(selecting){
         return `<label class="manage-row hist-row">
@@ -1251,6 +1257,7 @@ $('#importFile').addEventListener('change', async e=>{
         if(data.streak){ streakState = ManhwaRec.normStreak(data.streak); await saveStreak(); }
         if(data.readLog){ readLog = data.readLog; saveReadLog(); }
         if(data.goal){ goalPrefs = {...goalPrefs, ...data.goal}; saveGoal(); }
+        swipe = null; saveSwipe();                                // today's deck belonged to the old library: pick a new one
         await saveState();
         backupMeta.lastAt = Date.now(); saveBackupMeta();        // it came from a backup file
         renderManhwa(); renderStreakChip(); refreshBackupInfo();
@@ -1912,7 +1919,7 @@ async function showReceive(code, fromHash){
   const rows = items.map((it,i)=>`
     <label class="manage-row recv-row ${it.dup?'off':''}">
       <input type="checkbox" data-i="${i}" ${it.dup?'':'checked'}>
-      <div class="thumb">${it.img?`<img src="${it.img}" alt="">`:'만'}</div>
+      <div class="thumb">${it.img?`<img src="${it.img}" alt="">`:'<span class="ph">만</span>'}</div>
       <div class="info">
         <b>${escapeHTML(it.title)}</b>
         <small class="host">${escapeHTML(hostOf(it.url))}${Number.isInteger(it.ep) ? ' · ตอนที่ ' + it.ep : ''}</small>
@@ -2200,7 +2207,7 @@ function pickRec(){
 async function maybeShowRec(){
   if(!ManhwaRec.isDue(recPrefs)) return;
   if(state.manhwa.length === 0 || !$('#modal').hidden || document.hidden) return;
-  if($('#updPopup') || $('.banner-card') || $('#manhwaCard')) return;     // something else is on screen: try again next minute
+  if($('#updPopup') || $('.banner-card') || $('#manhwaCard') || $('#swipeView')) return;     // something else is on screen: try again next minute
   const m = pickRec(); if(!m) return;
   recPrefs.lastAt = Date.now(); recPrefs.lastId = m.id;
   await saveRecPrefs();
@@ -2271,7 +2278,7 @@ function openRecommendSettings(){
     <div class="rec-preview">
       <div class="rec-greet" id="recGreetPreview">${escapeHTML(ManhwaRec.GREETINGS[0])}</div>
       <div class="rec-label"><span class="kr-mini">추천</span> ${ManhwaRec.RECOMMEND_LABEL}</div>
-      <div class="rec-cover sm"><span class="kr">만화</span></div>
+      <div class="rec-cover sm"><span class="kr ph">만화</span></div>
       <div class="rec-title">“ชื่อมังฮวา”</div>
     </div>
     <p class="rec-note">ทักทายด้วยข้อความสุ่ม (มี ${ManhwaRec.GREETINGS.length} แบบ) พร้อมรูปปกและชื่อเรื่องที่แนะนำจากคลังของคุณ ทุก 4 ชั่วโมง (เว้นช่วงดึก 00:00–07:00)</p>
@@ -2308,8 +2315,201 @@ function openRecommendSettings(){
 }
 
 /* -------------------- Surprise me -------------------- */
+/* -------------------- "อ่านไหม?" — daily swipe deck -------------------- */
+// Every day up to 10 manhwa are picked (ManhwaRec.pickSwipeDeck) and shown one card at a time: swipe right / "อ่าน" opens the
+// floating card (the link opens only from its "เปิด" button), swipe left / "ไม่" does nothing and shows the next card.
+// Progress is kept for the day (IndexedDB 'swipe_v1'), so leaving and coming back resumes; a new day = a new deck.
+const SWIPE_KEY = 'swipe_v1';
+let swipe = null;                                  // {day, ids: [manhwa ids], idx: next card, ans: {id: 'read'|'skip'}}
+let swBusy = false, swKeyHandler = null;
+async function loadSwipe(){ try{ swipe = (await dbGet(SWIPE_KEY)) || null; }catch(_){} }
+const saveSwipe = ()=> dbSet(SWIPE_KEY, swipe).catch(()=>{});
+const swipeManhwa = id => state.manhwa.find(m => m.id === id);
+function ensureSwipe(){
+  const today = ManhwaRec.dayIndex(Date.now()), size = ManhwaRec.SWIPE_DECK_SIZE;
+  if(!swipe || swipe.day !== today) swipe = {day: today, ids: [], idx: 0, ans: {}};         // a new day: a new deck
+  if(swipe.ids.length < size){                                                              // fill it (or top it up if the library grew today)
+    const more = ManhwaRec.pickSwipeDeck(state.manhwa, state.history, Math.random, Date.now(), size - swipe.ids.length, swipe.ids);
+    if(more.length){ swipe.ids = swipe.ids.concat(more); saveSwipe(); }
+  }
+  return swipe;
+}
+function swipeInfo(){
+  const sw = ensureSwipe(), total = sw.ids.length;
+  let idx = sw.idx;
+  while(idx < total && !swipeManhwa(sw.ids[idx])) idx++;                                    // skip cards whose manhwa was deleted meanwhile
+  const reads = sw.ids.filter(id => sw.ans[id] === 'read').length;
+  return {sw, total, idx, left: total - idx, reads, done: total > 0 && idx >= total};
+}
+function renderSwipeEntry(){
+  const sec = $('#swipeEntry'); if(!sec) return;
+  const info = swipeInfo();
+  if(selectMode || info.total === 0){ sec.hidden = true; return; }
+  const go = $('#swipeEntryGo');
+  if(info.done){ $('#swipeEntryText').textContent = 'ปัดครบแล้ววันนี้ ✓ เลือกอ่านไว้ ' + info.reads + ' เรื่อง'; go.textContent = 'ดูอีกที'; }
+  else if(info.idx > 0){ $('#swipeEntryText').textContent = 'ปัดไปแล้ว ' + info.idx + '/' + info.total + ' · เหลืออีก ' + info.left + ' เรื่อง'; go.textContent = 'ปัดต่อ'; }
+  else { $('#swipeEntryText').textContent = 'วันนี้มี ' + info.total + ' เรื่องรอเธอปัดอยู่น้า'; go.textContent = 'ปัดเลย'; }
+  sec.classList.toggle('done', info.done);
+  sec.hidden = false;
+}
+function agoText(ms){
+  const days = ManhwaRec.dayIndex(Date.now()) - ManhwaRec.dayIndex(ms);
+  return days <= 0 ? 'วันนี้' : days === 1 ? 'เมื่อวาน' : days >= 60 ? Math.floor(days / 30) + ' เดือนก่อน' : days + ' วันก่อน';
+}
+function swipeCardHTML(m, behind){
+  const opened = ManhwaRec.openedMap(state.history)[m.id];
+  const st = ManhwaRec.STATUSES[m.status];
+  const meta = [st ? st.emoji + ' ' + st.label : '', Number.isInteger(m.ep) ? 'ตอนที่ ' + m.ep : '', opened ? 'เปิดล่าสุด ' + agoText(opened) : 'ยังไม่เคยเปิด']
+    .filter(Boolean).map(t => `<span>${escapeHTML(t)}</span>`).join('');
+  return `
+    <div class="sw-card${behind ? ' behind' : ''}" data-id="${m.id}"${behind ? ' aria-hidden="true"' : ''}>
+      <div class="sw-cover">${m.img ? `<img src="${m.img}" alt="" draggable="false">` : placeholderImg()}
+        ${behind ? '' : '<span class="sw-stamp yes">อ่าน</span><span class="sw-stamp no">ไม่</span>'}</div>
+      <div class="sw-body"><h3>${escapeHTML(m.title)}</h3><div class="sw-meta">${meta}</div>${m.desc ? `<p class="sw-desc">${escapeHTML(m.desc)}</p>` : ''}</div>
+    </div>`;
+}
+function swipeFinishHTML(info){
+  const picked = info.sw.ids.map(swipeManhwa).filter(m => m && info.sw.ans[m.id] === 'read');
+  return `<div class="sw-done">
+    <div class="sw-done-ic">🎉</div>
+    <h3>ปัดครบแล้ววันนี้!</h3>
+    <p>${picked.length ? 'เธอเลือกอ่าน ' + picked.length + ' เรื่อง น่าอ่านทั้งนั้นเลย 💕 แตะเรื่องที่เลือกเพื่อเปิดการ์ดได้เลยน้า' : 'วันนี้ไม่ได้เลือกเรื่องไหนเลยเหรอ... พรุ่งนี้ฉันสับไพ่ให้ใหม่น้า 🃏'}</p>
+    ${picked.length ? `<div class="sw-picked">${picked.map(m => `
+      <button type="button" class="manage-row sw-pick" data-id="${m.id}">
+        <div class="thumb">${m.img ? `<img src="${m.img}" alt="">` : '<span class="ph">만</span>'}</div>
+        <div class="info"><b>${escapeHTML(m.title)}</b><small>${Number.isInteger(m.ep) ? 'ตอนที่ ' + m.ep : 'แตะเพื่อเปิดการ์ด'}</small></div>
+      </button>`).join('')}</div>` : ''}
+    <button type="button" class="btn-primary" data-sw="close">ปิด</button>
+  </div>`;
+}
+function drawSwipe(){
+  const el = $('#swipeView'); if(!el) return;
+  const info = swipeInfo(), sw = info.sw;
+  if(sw.idx !== info.idx){ sw.idx = info.idx; saveSwipe(); }
+  $('#swCount').textContent = info.done ? 'ครบแล้ว' : (info.idx + 1) + '/' + info.total;
+  $('#swProgress').style.width = (info.total ? Math.round(info.idx / info.total * 100) : 0) + '%';
+  $('#swUndo').disabled = info.idx === 0;
+  $('#swActions').hidden = info.done; $('#swHint').hidden = info.done;
+  const stack = $('#swStack');
+  if(info.done){ stack.innerHTML = swipeFinishHTML(info); return; }
+  const cur = swipeManhwa(sw.ids[info.idx]);
+  let next = null;
+  for(let i = info.idx + 1; i < info.total && !next; i++) next = swipeManhwa(sw.ids[i]);
+  stack.innerHTML = (next ? swipeCardHTML(next, true) : '') + swipeCardHTML(cur, false);
+  bindSwipeDrag(stack.querySelector('.sw-card:not(.behind)'));
+}
+function setSwipeCard(card, dx){
+  card.style.transform = `translateX(${dx}px) rotate(${dx / 18}deg)`;
+  const yes = card.querySelector('.sw-stamp.yes'), no = card.querySelector('.sw-stamp.no');
+  if(yes) yes.style.opacity = Math.max(0, Math.min(1, dx / 90));
+  if(no) no.style.opacity = Math.max(0, Math.min(1, -dx / 90));
+}
+function flySwipeCard(card, ans){                       // animate off screen, then record the answer
+  if(swBusy) return; swBusy = true;
+  const dir = ans === 'read' ? 1 : -1;
+  card.style.transition = 'transform .22s ease, opacity .22s ease';
+  setSwipeCard(card, dir * Math.max(window.innerWidth, 400) * 1.1);
+  card.style.opacity = '0';
+  const stamp = card.querySelector(ans === 'read' ? '.sw-stamp.yes' : '.sw-stamp.no'); if(stamp) stamp.style.opacity = 1;
+  setTimeout(()=> answerSwipe(ans), 230);
+}
+function bindSwipeDrag(card){
+  if(!card) return;
+  let x0 = null, dx = 0;
+  card.addEventListener('pointerdown', e=>{
+    if(swBusy || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    x0 = e.clientX; dx = 0;
+    card.style.transition = 'none';
+    try{ card.setPointerCapture(e.pointerId); }catch(_){}
+  });
+  card.addEventListener('pointermove', e=>{
+    if(x0 === null) return;
+    dx = e.clientX - x0;
+    setSwipeCard(card, dx);
+  });
+  const end = ()=>{
+    if(x0 === null) return;
+    const d = dx; x0 = null; dx = 0;
+    card.style.transition = '';
+    if(Math.abs(d) > Math.max(80, card.offsetWidth * 0.25)) flySwipeCard(card, d > 0 ? 'read' : 'skip');
+    else setSwipeCard(card, 0);                          // not far enough: springs back
+  };
+  card.addEventListener('pointerup', end);
+  card.addEventListener('pointercancel', end);
+}
+function answerSwipe(ans){
+  swBusy = false;
+  const info = swipeInfo(); if(info.done) return;
+  const sw = info.sw, id = sw.ids[info.idx];
+  sw.ans[id] = ans; sw.idx = info.idx + 1; saveSwipe();
+  drawSwipe();
+  if(ans === 'read') showManhwaCard(id);                 // the card comes first, never the link; closing it returns to the deck
+}
+function undoSwipe(){
+  const sw = swipe; if(!sw || swBusy) return;
+  let i = sw.idx - 1;
+  while(i >= 0 && !swipeManhwa(sw.ids[i])) i--;
+  if(i < 0) return;
+  delete sw.ans[sw.ids[i]]; sw.idx = i; saveSwipe(); Sound.click(); drawSwipe();
+}
+function closeSwipe(){
+  const el = $('#swipeView'); if(!el) return;
+  if(swKeyHandler){ document.removeEventListener('keydown', swKeyHandler); swKeyHandler = null; }
+  swBusy = false;
+  el.classList.add('out');
+  setTimeout(()=> el.remove(), 180);
+  renderSwipeEntry();
+}
+function openSwipe(){
+  if(swipeInfo().total === 0){ toast('ยังไม่มีเรื่องให้ปัดน้า เพิ่มมังฮวาก่อนนะ 🥺'); Sound.warn(); return; }
+  const old = $('#swipeView'); if(old) old.remove();
+  const el = document.createElement('div');
+  el.className = 'sw-backdrop'; el.id = 'swipeView';
+  el.innerHTML = `
+    <div class="sw" role="dialog" aria-modal="true" aria-label="อ่านไหม?" tabindex="-1">
+      <div class="sw-top">
+        <button type="button" data-sw="close" aria-label="ออก"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg></button>
+        <div class="sw-title">อ่านไหม? 🃏<small id="swCount"></small></div>
+        <button type="button" data-sw="undo" id="swUndo" aria-label="ย้อนกลับหนึ่งใบ"><svg viewBox="0 0 24 24"><path d="M9 7H5v4M5.5 11A7 7 0 1 1 7 16" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></button>
+      </div>
+      <div class="sw-progress"><i id="swProgress"></i></div>
+      <div class="sw-stack" id="swStack"></div>
+      <div class="sw-actions" id="swActions">
+        <button type="button" class="sw-no" data-sw="skip" aria-label="ไม่อ่าน"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>ไม่</button>
+        <button type="button" class="sw-yes" data-sw="read" aria-label="อ่าน"><svg viewBox="0 0 24 24"><path d="M4 5.5C6.5 4 9.5 4 12 6c2.5-2 5.5-2 8-.5v13c-2.5-1.5-5.5-1.5-8 .5-2.5-2-5.5-2-8-.5v-13zM12 6v13" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/></svg>อ่าน</button>
+      </div>
+      <p class="sw-hint" id="swHint">ปัดขวา = อ่าน · ปัดซ้าย = ข้าม</p>
+    </div>`;
+  el.addEventListener('click', e=>{
+    const b = e.target.closest('[data-sw]');
+    if(b){
+      const a = b.dataset.sw;
+      if(a === 'close') closeSwipe();
+      else if(a === 'undo') undoSwipe();
+      else if(a === 'read' || a === 'skip'){ const card = el.querySelector('.sw-card:not(.behind)'); if(card) flySwipeCard(card, a); }
+      return;
+    }
+    const pick = e.target.closest('.sw-pick');
+    if(pick) showManhwaCard(pick.dataset.id);
+  });
+  document.body.appendChild(el);
+  swKeyHandler = e=>{
+    if($('#manhwaCard') || !$('#modal').hidden) return;
+    const card = el.querySelector('.sw-card:not(.behind)');
+    if(e.key === 'Escape') closeSwipe();
+    else if(e.key === 'ArrowRight' && card) flySwipeCard(card, 'read');
+    else if(e.key === 'ArrowLeft' && card) flySwipeCard(card, 'skip');
+    else if(e.key === 'Backspace' || e.key === 'z') undoSwipe();
+  };
+  document.addEventListener('keydown', swKeyHandler);
+  drawSwipe();
+  el.querySelector('.sw').focus({preventScroll:true});
+  Sound.pop();
+}
+$('#btnSwipe').addEventListener('click', openSwipe);
+
 /* -------------------- Privacy mode (hide covers) -------------------- */
-// <html class="privacy"> blurs every cover image (pure CSS). The flag lives in IndexedDB ('ui_prefs', so the service worker can
+// <html class="privacy"> swaps every cover for the default "no cover" look (pure CSS, see the end of style.css). The flag lives in IndexedDB ('ui_prefs', so the service worker can
 // leave the cover out of notifications) and is mirrored in localStorage so index.html can set the class before the first paint.
 let uiPrefs = {privacy: false};
 function applyPrivacy(){
@@ -2317,7 +2517,7 @@ function applyPrivacy(){
   document.documentElement.classList.toggle('privacy', on);
   try{ localStorage.setItem('manhwa_privacy', on ? '1' : '0'); }catch(_){}
   const b = $('#btnPrivacy'); if(b){ b.setAttribute('aria-pressed', String(on)); b.title = on ? 'โชว์ปก' : 'ซ่อนปก'; }
-  const st = $('#privacyState'); if(st) st.textContent = on ? 'เปิดอยู่ — ปกถูกเบลอ (แตะเพื่อปิด)' : 'ปิดอยู่ — แตะเพื่อเบลอปกทั้งแอป';
+  const st = $('#privacyState'); if(st) st.textContent = on ? 'เปิดอยู่ — ปกถูกซ่อน (แตะเพื่อปิด)' : 'ปิดอยู่ — แตะเพื่อซ่อนปกทั้งแอป';
 }
 async function loadUiPrefs(){
   try{ uiPrefs = {...uiPrefs, ...((await dbGet('ui_prefs')) || {})}; }catch(_){}
@@ -2563,7 +2763,7 @@ async function doRestore(){
 // answered it "un-marks" itself, so it comes back later instead of being lost.
 function bannerBusy(){
   return document.hidden || !$('#modal').hidden ||
-    !!($('.banner-card') || $('#recCard') || $('#certOverlay') || $('#updPopup') || $('#manhwaCard'));
+    !!($('.banner-card') || $('#recCard') || $('#certOverlay') || $('#updPopup') || $('#manhwaCard') || $('#swipeView'));
 }
 function showBanner(id, html, onAction, unmark, extraClass){
   const el = document.createElement('div');
@@ -2775,7 +2975,7 @@ function statsHTML(){
     <p class="rec-note" style="text-align:center">${cmp}</p>
     ${top.length ? `<h4 class="sk-h">เรื่องที่เปิดบ่อยสุด</h4>
       <div class="wk-top">${top.map(({t, m}) => `
-        <div class="manage-row"><div class="thumb">${m.img ? `<img src="${m.img}" alt="">` : '만'}</div>
+        <div class="manage-row"><div class="thumb">${m.img ? `<img src="${m.img}" alt="">` : '<span class="ph">만</span>'}</div>
         <div class="info"><b>${escapeHTML(m.title)}</b><small>${t.n} ครั้ง</small></div></div>`).join('')}</div>` : ''}
     <h4 class="sk-h">เป้าหมายต่อสัปดาห์</h4>
     <div class="wk-goals" role="group" aria-label="เป้าหมายจำนวนวันต่อสัปดาห์">${[1,2,3,4,5,6,7].map(n =>
@@ -2808,7 +3008,7 @@ function checkDay(){
   const rolled = d !== currentDay;
   if(rolled){ currentDay = d; scheduleMidnight(); }
   if(document.hidden) return;                                       // redrawn when the app is shown again
-  if(rolled) renderToday();
+  if(rolled){ renderToday(); renderSwipeEntry(); if($('#swipeView')) drawSwipe(); }
   renderStreakChip(); refreshStreakModal(); maybeShowBanner();
 }
 scheduleMidnight();
@@ -2907,6 +3107,7 @@ function afterIntro(){
   await loadRecPrefs();
   await loadStreak();
   await loadSeenUpdate();
+  await loadSwipe();
   await loadUiPrefs();
   await loadEvening();
   await loadBackupMeta();

@@ -83,6 +83,13 @@
       </button>
     </div>
     <div class="status-filter" id="statusFilter" hidden></div>
+    <section class="swipe-entry" id="swipeEntry" hidden>
+      <button class="swipe-entry-btn" id="btnSwipe" type="button">
+        <span class="swipe-entry-ic" aria-hidden="true">🃏</span>
+        <span class="swipe-entry-txt"><b>อ่านไหม? <span class="kr-mini">읽을래?</span></b><small id="swipeEntryText"></small></span>
+        <span class="swipe-entry-go" id="swipeEntryGo">ปัดเลย</span>
+      </button>
+    </section>
     <section class="today" id="todaySection" hidden>
       <div class="today-head">
         <h3><span class="kr-mini">오늘</span> ลิสต์วันนี้</h3>
@@ -191,7 +198,11 @@
       </button>
       <button class="more-item" data-action="privacy">
         <span class="more-ic"><svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="2" fill="none"/></svg></span>
-        <div><b>โหมดซ่อนปก</b><small id="privacyState">ปิดอยู่ — แตะเพื่อเบลอปกทั้งแอป</small></div>
+        <div><b>โหมดซ่อนปก</b><small id="privacyState">ปิดอยู่ — แตะเพื่อซ่อนปกทั้งแอป</small></div>
+      </button>
+      <button class="more-item" data-action="swipe">
+        <span class="more-ic"><svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="16" rx="3" stroke="currentColor" stroke-width="2" fill="none"/><path d="M9 12h6M13 9l3 3-3 3" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></span>
+        <div><b>อ่านไหม? (ปัดการ์ดประจำวัน)</b><small>สุ่มมาให้ 10 เรื่องทุกวัน ปัดขวาอ่าน ปัดซ้ายข้าม</small></div>
       </button>
       <button class="more-item" data-action="stats">
         <span class="more-ic"><svg viewBox="0 0 24 24"><path d="M5 20V11M12 20V5M19 20v-7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" fill="none"/></svg></span>

@@ -261,12 +261,25 @@ v7.2
 
 
 ================================================================
-v7.3.0  (เริ่มใช้เลขเวอร์ชัน 3 ตัว: ของเดิม 7.2 = 7.2.0)
+v8.0.0  (ฟังก์ชันใหม่ 2 อย่างในรอบเดียวนับจาก 7.2.0 -> x+1; เริ่มใช้เลขเวอร์ชัน 3 ตัว: ของเดิม 7.2 = 7.2.0)
 ================================================================
-- โหมดซ่อนปก: ปุ่มรูปตาที่หน้าหลัก (ข้างชิปสตรีค) + อื่นๆ -> "โหมดซ่อนปก" เบลอรูปปกทั้งแอปด้วย CSS (html.privacy img)
-  จำค่าไว้ใน IndexedDB 'ui_prefs' และสำเนาใน localStorage 'manhwa_privacy' ให้ index.html ใส่ class ก่อน paint (ไม่มีแวบเห็นปก)
-  แจ้งเตือนแนะนำไม่แนบรูปปกเมื่อเปิดโหมดนี้ (ManhwaRec.buildNotification opts.hideCover; sw.js อ่าน ui_prefs)
-- เลขเวอร์ชันมาจาก updates.js ที่เดียว: script.js APP_VERSION = ManhwaUpdates.VERSION, sw.js CACHE = 'manhwa-v' + VERSION
-  (sw.js importScripts('recommend.js','updates.js') — แก้ updates.js ก็ทำให้เบราว์เซอร์เห็นว่า service worker เปลี่ยน)
-- เพิ่มโน้ตสำหรับผู้ดูแล/AI ที่หัวไฟล์ script.js, recommend.js, sw.js, updates.js, style.css, index.html และรวมเกณฑ์เวอร์ชันไว้ที่นี่
-- เลขเวอร์ชันเก่าใน updates.js เปลี่ยนเป็น 3 ตัว (4.0.0 ... 7.2.0); id ใหม่เป็น 'v' + version
+A) อ่านไหม? — การ์ดปัดประจำวัน (script.js: openSwipe / drawSwipe / answerSwipe; recommend.js: pickSwipeDeck)
+   - ทุกวันสุ่มสูงสุด 10 เรื่อง (SWIPE_DECK_SIZE) น้ำหนักเดียวกับระบบแนะนำ (scoreManhwa): ไม่เอาที่ดรอป, อยากอ่าน/ไม่ได้เปิดนานมีโอกาสมากกว่า
+     คลังมีไม่ถึง 10 = เอาเท่าที่มี; ถ้าเพิ่มเรื่องระหว่างวันและสำรับยังไม่ครบ 10 จะเติมให้ (ensureSwipe)
+   - ปัดขวา/ปุ่ม "อ่าน" -> เปิดการ์ดลอย (showManhwaCard) ไม่เปิดลิงก์เอง; ปัดซ้าย/ปุ่ม "ไม่" -> ไปใบถัดไปเฉยๆ
+     ปัดครบแล้วขึ้นหน้าสรุป (แตะเรื่องที่เลือกเพื่อเปิดการ์ด); ออกกลางทางได้ จำตำแหน่งไว้ (IndexedDB 'swipe_v1' {day, ids, idx, ans}); เที่ยงคืน = สำรับใหม่
+   - ย้อนกลับได้ 1 ใบต่อครั้ง, คีย์บอร์ด ← → Esc, ลากด้วย pointer events (ใช้ได้ทั้งเมาส์/นิ้ว)
+   - จุดเข้า: การ์ด "อ่านไหม?" บนหน้าหลัก (#swipeEntry) + อื่นๆ -> "อ่านไหม?"
+   - ชั้น z-index = 90: เหนือ bottom nav แต่ใต้ #modal (100) เพื่อให้ฟอร์มแก้ไขที่เปิดจากการ์ดลอยแสดงทับได้; แบนเนอร์/หน้าต่างแนะนำไม่ขึ้นทับขณะเปิดอยู่
+   - การปัดไม่นับเป็นการอ่าน (สตรีคนับตอนกด "เปิด" เหมือนเดิม)
+B) โหมดซ่อนปก: ปุ่มรูปตาที่หน้าหลัก (ข้างชิปสตรีค) + อื่นๆ -> "โหมดซ่อนปก"
+   - แทนปกทุกใบด้วยหน้าตาเดียวกับ "ไม่มีปก" (พื้นชมพูไล่สี + 만화) ด้วย CSS ล้วน: html.privacy ซ่อน <img> ของกล่องปกทุกชนิด แล้วเติมข้อความด้วย ::after
+     (กล่องพวกนี้มีสีพื้น/จัดกึ่งกลาง/ฟอนต์อยู่แล้ว) กล่องปกใหม่ต้องเพิ่มชื่อ class ใน 3 กลุ่ม selector ท้าย style.css (ไม่ใช้ :is() เพื่อรองรับ WebView เก่า)
+   - กติกา: กล่องปกที่ไม่มีรูปต้องครอบข้อความ placeholder ด้วย <span class="ph"> (ดู placeholderImg) — โหมดนี้ซ่อน .ph แล้ววาดข้อความเอง ไม่งั้นข้อความจะซ้อนกัน
+   - ลิสต์เล็ก (.thumb/.pick-cover) ใช้ "만", นางเอก (.heroine .card-img, #h_imgPreview) ใช้ "여주", ไพ่ปัด (.sw-cover) ใช้ "만화"
+   - จำค่าไว้ใน IndexedDB 'ui_prefs' + สำเนา localStorage 'manhwa_privacy' ให้ index.html ใส่ class ก่อน paint (ไม่มีแวบเห็นปก)
+   - แจ้งเตือนแนะนำไม่แนบรูปปกเมื่อเปิดโหมดนี้ (ManhwaRec.buildNotification opts.hideCover; sw.js อ่าน ui_prefs)
+C) เลขเวอร์ชันมาจาก updates.js ที่เดียว: script.js APP_VERSION = ManhwaUpdates.VERSION, sw.js CACHE = 'manhwa-v' + VERSION
+   (sw.js importScripts('recommend.js','updates.js') — แก้ updates.js ก็ทำให้เบราว์เซอร์เห็นว่า service worker เปลี่ยน)
+D) เพิ่มโน้ตสำหรับผู้ดูแล/AI ที่หัวไฟล์ script.js, recommend.js, sw.js, updates.js, style.css, index.html และรวมเกณฑ์เวอร์ชันไว้ที่นี่
+   เลขเวอร์ชันเก่าใน updates.js เปลี่ยนเป็น 3 ตัว (4.0.0 ... 7.2.0); id ใหม่เป็น 'v' + version

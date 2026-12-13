@@ -11,6 +11,7 @@
               calendarDays (35-cell calendar), streakStatus (everything the UI needs in one object)
    - weekly stats: addReadLog / seedReadLog / weekStats (week starts Sunday)
    - evening reminder: eveningDue / buildEveningNotification
+   - daily swipe deck ("อ่านไหม?"): pickSwipeDeck
    Rules for editing: keep every function pure (state in -> new state out, never mutate the argument; normStreak copies),
    keep saved shapes backward compatible (normStreak fills missing fields), and keep it free of window/document.
 
@@ -98,6 +99,8 @@
   const WEEKLY_GOAL_DEFAULT = 5;     // days of reading per week
   const READLOG_KEEP_DAYS = 120;
 
+  const SWIPE_DECK_SIZE = 10;        // cards in the daily "อ่านไหม?" swipe deck
+
   // streak restore rules
   const RESTORES_PER_MONTH = 4;     // restores you can use per calendar month (local time)
   const RESTORE_WINDOW_DAYS = 2;    // 48 h, counted from the moment the first missed day ended (00:00)
@@ -156,6 +159,23 @@
     if(excludeId && pool.length > 1) pool = pool.filter(m => m.id !== excludeId);
     if(pool.length) return pool[Math.floor((rnd || Math.random)() * pool.length)];
     return pickRecommendation(list, excludeId, rnd, history, now);   // nothing unread left: fall back to the smart pick
+  }
+
+  // ---- daily swipe deck ("อ่านไหม?") ----
+  // Up to n manhwa ids for today, picked at random but weighted like the recommendations (scoreManhwa: wants-to-read, reading,
+  // not opened for a while count more; dropped never). Fewer than n eligible -> just those. excludeIds = already in today's deck
+  // (used to top the deck up when the library grew during the day). Weighted sampling without replacement: key = rnd^(1/weight).
+  function pickSwipeDeck(list, history, rnd, now, n, excludeIds){
+    n = n || SWIPE_DECK_SIZE; rnd = rnd || Math.random;
+    const opened = openedMap(history), skip = new Set(excludeIds || []);
+    const keyed = [];
+    (list || []).forEach(m => {
+      if(!m || skip.has(m.id)) return;
+      const w = scoreManhwa(m, opened, now);
+      if(w > 0) keyed.push({id: m.id, k: Math.pow(rnd(), 1 / w)});
+    });
+    keyed.sort((a, b) => b.k - a.k);
+    return keyed.slice(0, n).map(x => x.id);
   }
 
   // ---- reading streak (pure functions: the page and the service worker both call them) ----
@@ -438,6 +458,7 @@
     randomGreeting, randomLaterReply, randomRestoreMessage, openedMap, scoreManhwa, pickRecommendation, pickSurprise,
     dayIndex, dayStart, monthKey, normStreak, advanceStreak, currentStreak,
     getRepair, restoreInfo, streakStatus, restoreStreak, calendarDays,
+    SWIPE_DECK_SIZE, pickSwipeDeck,
     EVENING_MESSAGES, WEEKLY_GOAL_DEFAULT, addReadLog, seedReadLog, weekStart, weekStats,
     eveningDue, randomEveningMessage, eveningBody, buildEveningNotification,
     inQuietHours, isDue, buildNotification
