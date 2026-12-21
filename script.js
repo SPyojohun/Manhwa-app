@@ -2548,11 +2548,16 @@ let streakState = ManhwaRec.normStreak();
 async function loadStreak(){ try{ streakState = ManhwaRec.normStreak(await dbGet('streak_v1')); }catch(_){} }
 function saveStreak(){ return dbSet('streak_v1', streakState).catch(()=>{}); }
 
+// there was a streak, a day was missed and no new one has been started yet (restorable or not)
+function isStreakLost(st){ return st.count === 0 && streakState.count > 0; }
 function renderStreakChip(){
   const chip = $('#streakChip'); if(!chip) return;
   const st = ManhwaRec.streakStatus(streakState, Date.now());
   const fix = st.can ? st.repair : null;                      // something that can be restored right now
-  chip.classList.toggle('hot', st.count > 0);
+  const lost = isStreakLost(st);
+  chip.classList.toggle('hot', st.readToday);                 // the fire is grey until today's read is done
+  $('#streakAlert').hidden = !lost;
+  chip.setAttribute('aria-label', lost ? 'สตรีคการอ่าน (สตรีคขาด)' : 'สตรีคการอ่าน');
   chip.classList.toggle('broken', !!fix && !fix.merge);       // broken, not started again: "กู้สตรีค N วัน"
   chip.classList.toggle('fixable', !!fix && fix.merge);       // started again, the old one can still be joined: a small dot
   $('#streakText').textContent = fix && !fix.merge ? 'กู้สตรีค ' + fix.count + ' วัน' : st.count > 0 ? st.count + ' วัน' : 'เริ่มสตรีค';
@@ -2702,7 +2707,7 @@ function streakModalHTML(confirming){
   const dots = Array.from({length: st.max}, (_, i) => `<i class="${i < st.quota ? 'on' : ''}"></i>`).join('');
   return `
     <div class="streak-hero">
-      <div class="streak-fire">${FIRE_SVG}</div>
+      <div class="streak-fire${st.readToday ? '' : ' off'}">${FIRE_SVG}${isStreakLost(st) ? '<b class="fire-alert" role="img" aria-label="สตรีคขาด">!</b>' : ''}</div>
       <div class="streak-big">${n}<small> วัน</small></div>
       <p class="rec-note" style="text-align:center">${note}</p>
     </div>
